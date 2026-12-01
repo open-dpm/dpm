@@ -21,7 +21,7 @@ The intended sequence is: edit the working contract; run `suggest-version --publ
 
 | Change | Requirement within a supported major |
 | --- | --- |
-| Metadata, documentation, editorial SLA changes or declared resource filename | PATCH |
+| Metadata, documentation, editorial SLA changes, a valid default time hint, or declared resource filename | PATCH |
 | Stronger supported SLA promise | MINOR |
 | Weaker or removed supported SLA promise | Separate major branch |
 | New nullable field with a supported default, compatible in both Avro directions | MINOR |
@@ -119,6 +119,8 @@ measurements:
 ```
 
 `scale` is the positive decimal value of one stored unit in major currency units: `"1"` for rubles, `"0.01"` for kopecks when the record's currency is RUB. The currency is supplied by the named string field; the checker does not read or verify its values. The current measurement profile supports currency amounts only. Amount, currency, time-basis and default-time-field references must exist with supported types. Time fields use Avro `long` with `logicalType: timestamp-millis`, including the supported nullable form. The string `"none"` explicitly means no time field.
+
+Changing only `ai_hints.default_time_field` to another valid timestamp (for example, from order placement to payment) requires PATCH. Consumers that calculate by the declared time axis use `interpretation.time_basis`. Changing that axis requires a separate major, even when both fields have the same Avro type.
 
 Known unit/scale/currency, time basis and grain changes require a separate major. Known meaning cannot silently disappear from a retained field. Explicit removal of a field together with its measurement is allowed in a separate major, while required corporate fields still cannot be removed. Cross-major field correspondence follows identical names or explicit, unambiguous canonical mappings; an ambiguous rename is not treated as a proven removal. Free-text descriptions are not interpreted as proof of equivalent meaning.
 

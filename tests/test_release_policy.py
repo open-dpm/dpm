@@ -1153,3 +1153,31 @@ def test_declared_time_fields_use_native_timestamps(repo_root, section, key, ref
     else:
         errors = semantics.parse(yaml.safe_dump(document), fields, "test").errors
         assert bool(errors) == (reference == "total_amount")
+
+@pytest.mark.parametrize("section,key,minimum", [
+    ("ai_hints", "default_time_field", "patch"),
+    ("interpretation", "time_basis", "major"),
+])
+def test_hint_and_contract_time_axis_have_distinct_release_rules(release_history, section, key, minimum):
+    root, git, _, checkpoint = release_history
+    folder = root / "demo/contracts/orders/v1"
+    schema_path = folder / "schema.avsc"
+    schema = json.loads(schema_path.read_text())
+    schema["fields"].append({
+        "name": "paid_at", "type": ["null", {"type": "long", "logicalType": "timestamp-millis"}],
+        "default": None,
+    })
+    schema_path.write_text(json.dumps(schema))
+    history = root, git, checkpoint("Both timestamp fields available in published 1.0.0"), checkpoint
+
+    candidate(history, "1.0.1")
+    meaning = load(folder / "semantics.yml")
+    assert meaning[section][key] == "placed_at"
+    meaning[section][key] = "paid_at"
+    dump(folder / "semantics.yml", meaning)
+    checkpoint("Switch the selected time field")
+
+    result = decision(history)
+    assert result["contracts"][0]["minimum_bump"] == minimum
+    assert result["release_allowed"] is (minimum == "patch")
+    assert ("requires_new_major" in codes(result)) is (minimum == "major")
