@@ -2,6 +2,50 @@
 
 All notable changes to this project are documented in this file.
 
+## [Unreleased]
+
+## [0.3.0] - 2026-12-01
+
+### Added
+
+- `dpm check-release` checks a proposed change against the last published contract in its major version. It evaluates Avro compatibility, declared measurement semantics, SLA changes, canonical requirements and registered consumer versions.
+- Providers can publish a separate major alongside its supported predecessor. Consumers can migrate individually to an exact published version. A trusted publisher in the local GitLab integration records the accepted contract in Git after merge.
+- The orders demo runs two Avro consumers against four independent change scenarios. Two narrated GitLab recordings show a compatible field addition and a proposed change from rubles to kopecks. [Watch the demos](https://github.com/open-dpm/dpm/releases/tag/v0.3.0).
+
+### Fixed
+
+- Avro checks use the pinned runtime engine `avro==1.12.2`, preserve native full
+  names/defaults and report both reader/writer directions. Either incompatibility
+  fails the check. Valid constructs outside the verified profile are explicitly
+  `unsupported`; invalid defaults/types are refused. See [the profile](docs/avro.md).
+- Conformance and graph use native Avro nullability and logical annotations:
+  `required: false` is not an Avro nullable type, and plain `long` does not satisfy
+  canonical `timestamp-millis`. Defaults are reported separately from compatibility.
+- Git comparisons now pin both commits and share catalogue discovery, declared
+  resources and qualified branch identities across change, version, impact and
+  conformance checks. Directory moves, resource-only edits and removals are visible;
+  dirty or deleted working files do not affect the selected snapshots.
+- Catalogue roots are explicit (default `.`), without an `examples/` fallback or
+  fixed schema filename. Flat and `vN/` layouts are supported; duplicate branches,
+  invalid versions, escaping resource paths, symlinks and submodules are refused.
+- Git reports bind commits and roots; consumers reject a different selection.
+  Unbound reports require explicit local mode. Add/remove version checks refuse
+  an unavailable predecessor instead of guessing lifecycle policy.
+- Git and input read/parse failures now refuse checks with `cannot_validate` and a
+  nonzero exit instead of silently becoming empty changes or schema fields.
+  JSON reports distinguish completed validation failures from unavailable checks;
+  version/impact consumers reject missing, malformed or uncompleted change reports.
+- A missing file in a valid Git commit remains distinct from an invalid ref or
+  unavailable object. Valid new files and unchanged comparisons retain their behavior.
+
+### Removed
+
+- Removed quality-rules completely: the manifest section, rules format, validator,
+  CLI command, examples, template and CI job. No external declaration or adapter remains.
+- Existing manifests containing `quality_rules` now fail structure/governance validation,
+  including null or empty values and canonical entities. Migration: remove the section
+  and delete its rules file. Other contract checks remain available.
+
 ## [0.2.0] - 2026-07-08
 
 ### Added
