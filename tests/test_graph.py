@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
+import pytest
 import yaml
 
 from dpm.graph import (
@@ -16,6 +17,7 @@ from dpm.graph import (
     render_json,
     render_mermaid,
 )
+from dpm.lib.inputs import InputError
 
 # ── fixtures / builders ──────────────────────────────────────────────────────
 
@@ -33,9 +35,11 @@ def _entity(
     status: str = "active",
 ) -> None:
     """Create a canonical entity ``<registry>/<name>/v<major>/``."""
+    (registry.parent / "examples").mkdir(parents=True, exist_ok=True)
     base = registry / name / f"v{major}"
     manifest = {
         "kind": "canonical_entity",
+        "manifest_version": f"{major}.0.0",
         "status": status,
         "metadata": {"name": name, "namespace": "canon"},
         "schema": {"file": "./schema.avsc", "format": "avro"},
@@ -105,13 +109,13 @@ class TestBuildGraph:
             [
                 _string_field("id"),  # mandatory
                 _nullable_union_field("nickname"),  # optional (avro union)
-                _required_false_field("note"),  # optional (required: false)
+                _required_false_field("note"),  # Avro ignores this custom annotation
             ],
         )
         graph = build_graph(tmp_path / "examples", registry)
         entity = graph.entities[0]
-        assert entity.mandatory == ["id"]
-        assert sorted(entity.optional) == ["nickname", "note"]
+        assert entity.mandatory == ["id", "note"]
+        assert entity.optional == ["nickname"]
 
     def test_product_with_conformance_and_rename(self, tmp_path):
         registry = tmp_path / "canonical"
@@ -157,22 +161,18 @@ class TestBuildGraph:
         _product(examples, "a", "entry_not_dict", conforms_to=["customer@1"])
         _product(examples, "a", "no_entity_key", conforms_to=[{"rename": {"x": "y"}}])
         _product(examples, "a", "bad_ref", conforms_to=[{"entity": "customer"}])  # no @N
-        _product(examples, "a", "meta_scalar", metadata="oops")
-        _product(examples, "a", "meta_null", metadata=None)
 
-        graph = build_graph(examples, None)
-        # None of these reference a well-formed entity, so no edges or entities.
-        assert graph.edges == []
-        assert graph.entities == []
+        # Package 4 refuses malformed declarations instead of hiding them.
+        with pytest.raises(InputError):
+            build_graph(examples, None)
 
     def test_rename_not_dict_yields_edge_without_rename(self, tmp_path):
         examples = tmp_path / "examples"
         _product(
             examples, "a", "p", conforms_to=[{"entity": "customer@1", "rename": "oops"}]
         )
-        graph = build_graph(examples, None)
-        assert len(graph.edges) == 1
-        assert graph.edges[0].rename == {}
+        with pytest.raises(InputError, match="rename"):
+            build_graph(examples, None)
 
     def test_duplicate_conforms_to_deduped(self, tmp_path):
         examples = tmp_path / "examples"
@@ -202,8 +202,8 @@ class TestBuildGraph:
         graph_none = build_graph(examples, None)
         assert graph_none.entities[0].resolved is False
         # non-existent registry path — no crash, empty registry
-        graph_missing = build_graph(examples, tmp_path / "does_not_exist")
-        assert graph_missing.entities[0].resolved is False
+        with pytest.raises(InputError, match="missing"):
+            build_graph(examples, tmp_path / "does_not_exist")
 
     def test_non_version_dir_skipped(self, tmp_path):
         registry = tmp_path / "canonical"
@@ -211,8 +211,8 @@ class TestBuildGraph:
         _entity(registry, "customer", "1", [_string_field("id")])
         _write(registry / "customer" / "vNext" / "manifest.yaml", yaml.dump({"kind": "canonical_entity"}))
         _write(registry / "customer" / "latest" / "manifest.yaml", yaml.dump({"kind": "canonical_entity"}))
-        graph = build_graph(tmp_path / "examples", registry)
-        assert {e.key for e in graph.entities} == {"customer@1"}
+        with pytest.raises(InputError, match="identity"):
+            build_graph(tmp_path / "examples", registry)
 
     def test_product_id_collision_distinct(self, tmp_path):
         # "sales/orders" and "sales_orders" sanitize to the same token; ids must differ.

@@ -2,7 +2,10 @@
 # SLA: {namespace}/{entity}
 # ═══════════════════════════════════════════════════════════════════════════
 
-version: "1.0.0"
+# Declared SLA profile and version rules: docs/release-policy.md#declared-sla-changes
+# Automatic comparison covers availability.target, freshness.max_age and
+# retention.prod.duration. Other conditions can remain unchanged; their edits
+# require an explicitly supported rule rather than an automatic PATCH.
 
 # ───────────────────────────────────────────────────────────────────────────
 # Availability
@@ -26,7 +29,7 @@ availability:
 # Freshness
 # ───────────────────────────────────────────────────────────────────────────
 freshness:
-  # Maximum data age (ISO 8601 duration)
+  # Maximum data age: positive DPM duration subset P[nY][nM][nD][T[nH][nM][nS]]
   # PT1H = 1 hour, PT30M = 30 minutes, P1D = 1 day
   max_age: "PT1H"
 
@@ -41,7 +44,7 @@ freshness:
 # Response time
 # ───────────────────────────────────────────────────────────────────────────
 response_time:
-  # Incident response time (ISO 8601 duration)
+  # Incident response time (declared condition; changes are not auto-classified)
   critical: "PT15M"
   high: "PT1H"
   medium: "PT4H"
@@ -61,7 +64,8 @@ retention:
     duration: "P7D"
     reason: "Reprocessing after failures"
 
-  # Prod data
+  # Prod data: minimum availability of retained data to consumers in this profile.
+  # Privacy/erasure obligations remain separate.
   prod:
     duration: "P30D"
     reason: "Analysis and debugging"

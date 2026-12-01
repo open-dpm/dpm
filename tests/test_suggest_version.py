@@ -3,10 +3,12 @@
 import json
 import sys
 from pathlib import Path
-from unittest.mock import MagicMock, patch
+from unittest.mock import patch
 
 import pytest
 import yaml
+
+from dpm.lib.inputs import InputError
 
 # Add parent directory to Python path for imports
 sys.path.insert(0, str(Path(__file__).parent.parent))
@@ -241,11 +243,10 @@ class TestLoadBreakingChanges:
         assert result["changes"][0]["change_type"] == "breaking"
 
     def test_load_missing_report(self, tmp_path):
-        """Return empty report when file doesn't exist."""
+        """Refuse a missing upstream report."""
         report_path = tmp_path / "nonexistent.json"
-        result = load_breaking_changes(str(report_path))
-
-        assert result == {"changes": [], "has_breaking_changes": False}
+        with pytest.raises(InputError, match="read"):
+            load_breaking_changes(str(report_path))
 
     def test_load_empty_report(self, empty_breaking_changes_report):
         """Load empty but valid report."""
@@ -370,99 +371,72 @@ class TestDetermineBumpType:
 
 
 class TestGetChangedManifests:
-    """Tests for get_changed_manifests function."""
+    """Real commit/resource discovery through the common catalogue."""
 
-    @patch("subprocess.run")
-    def test_get_changed_manifests_success(self, mock_run):
-        """Successfully get changed manifests."""
-        mock_run.return_value = MagicMock(
-            stdout="examples/sales/orders/manifest.yaml\nexamples/catalog/products/manifest.yaml\n",
-            returncode=0,
-        )
+    def test_get_changed_manifests_success(self, contract_repo):
+        root, git, write, checkpoint = contract_repo
+        first = write("contracts/one")
+        base = checkpoint("base")
+        (first.parent / "data.avsc").write_text('{"type":"record","name":"Record","fields":[]}')
+        write("contracts/elsewhere/two", name="invoices")
+        head = checkpoint("changed resources")
+        result = get_changed_manifests(base, head, base_path="contracts")
+        assert 'contracts/one/manifest.yaml' in result
+        assert len(result) == 2
 
-        manifests = get_changed_manifests("origin/main", "HEAD")
+    def test_get_changed_manifests_mixed_files(self, contract_repo):
+        root, git, write, checkpoint = contract_repo
+        first = write("contracts/one")
+        base = checkpoint("base")
+        (first.parent / "data.avsc").write_text('{"type":"record","name":"Record","fields":[]}')
+        write("contracts/elsewhere/two", name="invoices")
+        head = checkpoint("changed resources")
+        result = get_changed_manifests(base, head, base_path="contracts")
+        assert 'contracts/one/manifest.yaml' in result
+        assert len(result) == 2
 
-        assert "examples/sales/orders/manifest.yaml" in manifests
-        assert "examples/catalog/products/manifest.yaml" in manifests
-        mock_run.assert_called_once()
+    def test_get_changed_manifests_git_failure(self, contract_repo):
+        root, git, write, checkpoint = contract_repo
+        with pytest.raises(InputError, match="git"):
+            get_changed_manifests("missing-ref", "HEAD")
 
-    @patch("subprocess.run")
-    def test_get_changed_manifests_mixed_files(self, mock_run):
-        """Handle mixed manifest and non-manifest files."""
-        mock_run.return_value = MagicMock(
-            stdout="examples/sales/orders/manifest.yaml\nexamples/sales/invoices/schema.avsc\n",
-            returncode=0,
-        )
+    def test_get_changed_manifests_no_changes(self, contract_repo):
+        root, git, write, checkpoint = contract_repo
+        first = write("contracts/one")
+        base = checkpoint("base")
+        assert get_changed_manifests(base, base, base_path="contracts") == []
 
-        manifests = get_changed_manifests("origin/main", "HEAD")
+    def test_get_changed_manifests_non_domain_files(self, contract_repo):
+        root, git, write, checkpoint = contract_repo
+        first = write("contracts/one")
+        base = checkpoint("base")
+        (root / "README.md").write_text("outside selected root")
+        head = checkpoint("unrelated file")
+        assert get_changed_manifests(base, head, base_path="contracts") == []
 
-        # Should include the manifest.yaml
-        assert "examples/sales/orders/manifest.yaml" in manifests
-        # Should infer manifest path from non-manifest files
-        assert len(manifests) >= 1
+    def test_get_changed_manifests_custom_refs(self, contract_repo):
+        root, git, write, checkpoint = contract_repo
+        first = write("contracts/one")
+        base = checkpoint("base")
+        (first.parent / "data.avsc").write_text('{"type":"record","name":"Record","fields":[]}')
+        head = checkpoint("changed resources")
+        git("tag", "v1.0.0", base)
+        git("tag", "v2.0.0", head)
+        base, head = "v1.0.0", "v2.0.0"
+        result = get_changed_manifests(base, head, base_path="contracts")
+        assert 'contracts/one/manifest.yaml' in result
+        assert len(result) == 1
 
-    @patch("subprocess.run")
-    def test_get_changed_manifests_git_failure(self, mock_run):
-        """Handle git command failure."""
-        import subprocess
-        mock_run.side_effect = subprocess.CalledProcessError(1, "git")
-
-        manifests = get_changed_manifests("origin/main", "HEAD")
-
-        assert manifests == []
-
-    @patch("subprocess.run")
-    def test_get_changed_manifests_no_changes(self, mock_run):
-        """Handle empty diff output."""
-        mock_run.return_value = MagicMock(stdout="", returncode=0)
-
-        manifests = get_changed_manifests("origin/main", "HEAD")
-
-        assert manifests == []
-
-    @patch("subprocess.run")
-    def test_get_changed_manifests_non_domain_files(self, mock_run):
-        """Ignore files outside examples/."""
-        mock_run.return_value = MagicMock(
-            stdout="README.md\nci/script.py\nDOCKERFILE\n",
-            returncode=0,
-        )
-
-        manifests = get_changed_manifests("origin/main", "HEAD")
-
-        assert manifests == []
-
-    @patch("subprocess.run")
-    def test_get_changed_manifests_custom_refs(self, mock_run):
-        """Use custom git refs."""
-        mock_run.return_value = MagicMock(
-            stdout="examples/test/entity/manifest.yaml\n",
-            returncode=0,
-        )
-
-        manifests = get_changed_manifests("v1.0.0", "v2.0.0")
-
-        # Verify correct refs were passed
-        call_args = mock_run.call_args
-        assert "v1.0.0" in call_args[0][0]
-        assert "v2.0.0" in call_args[0][0]
-
-    @patch("subprocess.run")
-    def test_get_changed_manifests_deduplication(self, mock_run):
-        """Deduplicate manifests from multiple files."""
-        mock_run.return_value = MagicMock(
-            stdout=(
-                "examples/sales/orders/manifest.yaml\n"
-                "examples/sales/orders/schema.avsc\n"
-                "examples/sales/orders/README.md\n"
-            ),
-            returncode=0,
-        )
-
-        manifests = get_changed_manifests("origin/main", "HEAD")
-
-        # Should have only one entry for orders manifest
-        assert manifests.count("examples/sales/orders/manifest.yaml") <= 1
+    def test_get_changed_manifests_deduplication(self, contract_repo):
+        root, git, write, checkpoint = contract_repo
+        first = write("contracts/one")
+        base = checkpoint("base")
+        (first.parent / "data.avsc").write_text('{"type":"record","name":"Record","fields":[]}')
+        first.write_text(first.read_text() + "description: changed\n")
+        head = checkpoint("changed resources")
+        result = get_changed_manifests(base, head, base_path="contracts")
+        assert 'contracts/one/manifest.yaml' in result
+        assert len(result) == 1
 
 
 # ═══════════════════════════════════════════════════════════════════════════
@@ -473,8 +447,9 @@ class TestGetChangedManifests:
 class TestSuggestForManifest:
     """Tests for suggest_for_manifest function."""
 
-    def test_suggest_breaking_change(self, manifest_v1_0_0):
+    def test_suggest_breaking_change(self, manifest_v1_0_0, mocker):
         """Suggest major bump for breaking change."""
+        mocker.patch("dpm.validators.suggest_version.get_file_at_ref", return_value=None)
         _, manifest_path, _ = manifest_v1_0_0
         changes = [
             {"manifest": "orders", "change_type": "breaking", "description": "Field removed"}
@@ -487,8 +462,9 @@ class TestSuggestForManifest:
         assert suggestion.suggested_version == "2.0.0"
         assert suggestion.bump_type == "major"
 
-    def test_suggest_non_breaking_change(self, manifest_v1_0_0):
+    def test_suggest_non_breaking_change(self, manifest_v1_0_0, mocker):
         """Suggest minor bump for non-breaking change."""
+        mocker.patch("dpm.validators.suggest_version.get_file_at_ref", return_value=None)
         _, manifest_path, _ = manifest_v1_0_0
         changes = [
             {"manifest": "orders", "change_type": "non_breaking", "description": "New field"}
@@ -500,8 +476,9 @@ class TestSuggestForManifest:
         assert suggestion.suggested_version == "1.1.0"
         assert suggestion.bump_type == "minor"
 
-    def test_suggest_patch_change(self, manifest_v1_0_0):
+    def test_suggest_patch_change(self, manifest_v1_0_0, mocker):
         """Suggest patch bump for patch change."""
+        mocker.patch("dpm.validators.suggest_version.get_file_at_ref", return_value=None)
         _, manifest_path, _ = manifest_v1_0_0
         changes = [
             {"manifest": "orders", "change_type": "patch", "description": "Doc update"}
@@ -513,8 +490,9 @@ class TestSuggestForManifest:
         assert suggestion.suggested_version == "1.0.1"
         assert suggestion.bump_type == "patch"
 
-    def test_suggest_multiple_changes_breaking_wins(self, manifest_v1_0_0):
+    def test_suggest_multiple_changes_breaking_wins(self, manifest_v1_0_0, mocker):
         """Multiple changes, breaking takes precedence."""
+        mocker.patch("dpm.validators.suggest_version.get_file_at_ref", return_value=None)
         _, manifest_path, _ = manifest_v1_0_0
         changes = [
             {"manifest": "orders", "change_type": "patch", "description": "Doc update"},
@@ -528,13 +506,12 @@ class TestSuggestForManifest:
         assert suggestion.suggested_version == "2.0.0"
 
     def test_suggest_missing_manifest_file(self, tmp_path):
-        """Return None when manifest file doesn't exist."""
+        """Refuse when the required manifest cannot be read."""
         nonexistent = tmp_path / "nonexistent" / "manifest.yaml"
         changes = [{"manifest": "test", "change_type": "breaking", "description": "Test"}]
 
-        suggestion = suggest_for_manifest(str(nonexistent), changes, "origin/main")
-
-        assert suggestion is None
+        with pytest.raises(InputError, match="read"):
+            suggest_for_manifest(str(nonexistent), changes, "origin/main")
 
     def test_suggest_no_changes_for_manifest(self, manifest_v1_0_0):
         """No specific changes for manifest -> patch."""
@@ -621,7 +598,7 @@ class TestSuggestForManifest:
             assert suggestion.suggested_version == "2.0.0"
 
     def test_suggest_manifest_without_version(self, tmp_path):
-        """Handle manifest without explicit manifest_version."""
+        """A missing version cannot identify a release; never invent a default."""
         manifest = {
             "spec_version": "1.0.0",
             "metadata": {"name": "test", "namespace": "domain"},
@@ -638,11 +615,9 @@ class TestSuggestForManifest:
         with patch("dpm.validators.suggest_version.get_file_at_ref") as mock_get_file:
             mock_get_file.return_value = None
 
-            suggestion = suggest_for_manifest(str(manifest_path), changes, "origin/main")
-
-            assert suggestion is not None
-            # Should use default version 1.0.0
-            assert suggestion.current_version == "1.0.0"
+            from dpm.lib.inputs import InputError
+            with pytest.raises(InputError, match="strict SemVer"):
+                suggest_for_manifest(str(manifest_path), changes, "origin/main")
 
 
 # ═══════════════════════════════════════════════════════════════════════════
@@ -658,13 +633,14 @@ class TestMainFunction:
     @patch("dpm.validators.suggest_version.load_breaking_changes")
     def test_main_with_specific_manifest(
         self, mock_load_changes, mock_get_manifests, mock_argv, manifest_v1_0_0
-    ):
+    , mocker):
         """Main with --manifest option."""
+        mocker.patch("dpm.validators.suggest_version.get_file_at_ref", return_value=None)
         _, manifest_path, _ = manifest_v1_0_0
         mock_load_changes.return_value = {"changes": []}
 
         with patch("sys.argv", [
-            "suggest_version.py",
+            "suggest_version.py", "--local",
             "--manifest", str(manifest_path),
         ]):
             with pytest.raises(SystemExit) as exc_info:
@@ -690,7 +666,7 @@ class TestMainFunction:
         mock_load_changes.return_value = breaking_report
 
         with patch("sys.argv", [
-            "suggest_version.py",
+            "suggest_version.py", "--local",
             "--manifest", str(manifest_path),
         ]):
             with pytest.raises(SystemExit) as exc_info:
@@ -714,7 +690,7 @@ class TestMainFunction:
         mock_get_manifests.return_value = []
 
         with patch("sys.argv", [
-            "suggest_version.py",
+            "suggest_version.py", "--local",
             "--output", str(output_file),
             "--manifest", str(manifest_path),
         ]):
@@ -766,10 +742,8 @@ class TestSuggestVersionIntegration:
         ]
 
         # Use patch to mock get_file_at_ref before calling suggest_for_manifest
-        with patch("dpm.lib.common.subprocess.run") as mock_run:
-            # Make subprocess fail (simulate no file at ref)
-            import subprocess
-            mock_run.side_effect = subprocess.CalledProcessError(1, "git")
+        with patch("dpm.validators.suggest_version.get_file_at_ref", return_value=None):
+            # Model proven absence in a valid Git commit; Git errors are separate tests.
 
             # Generate suggestions
             suggestions = []

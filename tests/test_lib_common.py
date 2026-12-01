@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
-import subprocess
 import sys
 from pathlib import Path
-from unittest.mock import MagicMock, patch
+
+import pytest
+
+from dpm.lib.inputs import InputError
 
 # ---------------------------------------------------------------------------
 # Path setup so ``from dpm.lib.common import ...`` resolves to ci/lib/common.py
@@ -101,44 +103,20 @@ class TestBumpVersion:
 # get_file_at_ref
 # =========================================================================
 class TestGetFileAtRef:
-    """Tests for the get_file_at_ref helper (subprocess is always mocked)."""
+    """Exercise actual Git objects, not subprocess output templates."""
 
-    @patch("dpm.lib.common.subprocess.run")
-    def test_success_returns_stdout(self, mock_run: MagicMock) -> None:
-        mock_run.return_value = MagicMock(stdout="file content\n")
-        result = get_file_at_ref("manifests/v1.yaml", "main")
+    def test_success_returns_stdout(self, git_repo):
+        assert get_file_at_ref("existing.yaml", "main") == "content\n"
 
-        assert result == "file content\n"
-        mock_run.assert_called_once_with(
-            ["git", "show", "main:manifests/v1.yaml"],
-            capture_output=True,
-            text=True,
-            check=True,
-        )
+    def test_called_process_error_returns_none(self, git_repo):
+        # The former failure-to-None contract is deliberately rejected.
+        with pytest.raises(InputError, match="git"):
+            get_file_at_ref("missing.yaml", "bad-ref")
+        assert get_file_at_ref("missing.yaml", "main") is None
 
-    @patch("dpm.lib.common.subprocess.run")
-    def test_called_process_error_returns_none(self, mock_run: MagicMock) -> None:
-        mock_run.side_effect = subprocess.CalledProcessError(
-            returncode=128, cmd=["git", "show", "main:missing.yaml"]
-        )
-        result = get_file_at_ref("missing.yaml", "main")
-        assert result is None
+    def test_ref_is_commit_sha(self, git_repo):
+        _, git = git_repo
+        assert get_file_at_ref("existing.yaml", git("rev-parse", "HEAD")) == "content\n"
 
-    @patch("dpm.lib.common.subprocess.run")
-    def test_ref_is_commit_sha(self, mock_run: MagicMock) -> None:
-        mock_run.return_value = MagicMock(stdout="sha content")
-        result = get_file_at_ref("f.yaml", "abc123")
-
-        assert result == "sha content"
-        mock_run.assert_called_once_with(
-            ["git", "show", "abc123:f.yaml"],
-            capture_output=True,
-            text=True,
-            check=True,
-        )
-
-    @patch("dpm.lib.common.subprocess.run")
-    def test_empty_file_returns_empty_string(self, mock_run: MagicMock) -> None:
-        mock_run.return_value = MagicMock(stdout="")
-        result = get_file_at_ref("empty.yaml", "HEAD")
-        assert result == ""
+    def test_empty_file_returns_empty_string(self, git_repo):
+        assert get_file_at_ref("empty.yaml", "HEAD") == ""

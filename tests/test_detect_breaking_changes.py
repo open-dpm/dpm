@@ -6,6 +6,8 @@ from pathlib import Path
 
 import pytest
 
+from dpm.lib.inputs import InputError
+
 # Add the parent directory to the path for imports
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
@@ -65,12 +67,12 @@ class TestLoadAvroFields:
         assert fields[0]["name"] == "id"
 
     def test_invalid_json(self):
-        fields = load_avro_fields("{invalid}")
-        assert fields == []
+        with pytest.raises(InputError, match="parse_json"):
+            load_avro_fields("{invalid}")
 
     def test_missing_fields_key(self):
-        fields = load_avro_fields('{"type":"record","name":"T"}')
-        assert fields == []
+        with pytest.raises(InputError, match="shape"):
+            load_avro_fields('{"type":"record","name":"T"}')
 
 
 # ═══════════════════════════════════════════════════════════════════════════
@@ -83,7 +85,7 @@ class TestGetManifestDirFromFile:
 
     def test_valid_path(self):
         result = get_manifest_dir_from_file("examples/orders/orders/schema.avsc")
-        assert result == "examples/orders/orders"
+        assert result is None  # Ownership requires the catalogue.
 
     def test_manifest_yaml(self):
         result = get_manifest_dir_from_file("examples/orders/orders/manifest.yaml")

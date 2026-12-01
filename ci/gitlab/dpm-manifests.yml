@@ -1,68 +1,52 @@
-# Include-ready GitLab CI template for user manifest repositories
-# Usage in your repo's .gitlab-ci.yml:
-#
-# include:
-#   - remote: 'https://raw.githubusercontent.com/open-dpm/dpm/main/ci/gitlab/dpm-manifests.yml'
-#
-# variables:
-#   DPM_MANIFESTS_PATH: "manifests"  # directory holding your manifests (default: repo root)
-#   DPM_PKG: "dpm @ git+https://gitlab.example.com/data/dpm.git@v0.2.0"  # install source
-#   DPM_IMAGE: "registry.gitlab.example.com/data/dpm:0.2.0"             # prebuilt image (faster)
-#
-# Two ways to get the tool, set once as group-level CI/CD variables:
-#   - DPM_PKG   — install source, when the job installs DPM with pip (default).
-#   - DPM_IMAGE — a prebuilt image that already has DPM; the install step is then skipped,
-#                 so the pipeline runs without pip install on every commit. See docs/gitlab-setup.md.
-#
-# This template only validates manifests. Merge-request approvals (how many,
-# and by whom) are intentionally left to your platform's own approval rules.
+# Installation template: the platform renders the pinned runtime/config/tags.
+# Store rendered bytes in a trusted checks project and configure the CLIENT
+# project CI config path as this-file@trusted/project:<approved FULL COMMIT SHA>.
+# The same rendered file may be copied into the client repo for visibility.
+# An author-controlled include/copy alone does not enforce merge policy.
+# No mutable package install, environment-controlled checker or changes filter.
+
+workflow:
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
+    - if: '$CI_PIPELINE_SOURCE == "push" && $CI_COMMIT_BRANCH == "main"'
+    - when: never
+
+stages: [validate, publish]
 
 variables:
-  DPM_PKG: "dpm @ git+https://github.com/open-dpm/dpm.git@main"
-  DPM_IMAGE: "python:3.12-slim"
-  # Enterprise Data Model conformance (optional). Leave DPM_CANONICAL_REPO_URL
-  # empty to skip the conformance job. Set it (host/path, no scheme) to the
-  # canonical-entities repo; CI clones it read-only via $CI_JOB_TOKEN, so add
-  # your group to that repo's CI job token allowlist (Settings > CI/CD > Token
-  # Access). No stored token needed.
-  DPM_CANONICAL_REPO_URL: ""
-  DPM_CANONICAL_REGISTRY: "canonical_registry"
+  GIT_STRATEGY: none
+  GIT_SUBMODULE_STRATEGY: none
+  GIT_DEPTH: "0"
 
-.dpm_base:
-  image: "$DPM_IMAGE"
-  before_script:
-    # Skip installation if the image already ships DPM (e.g. DPM_IMAGE points at a prebuilt one).
-    - command -v dpm >/dev/null 2>&1 || pip install --quiet "${DPM_PKG}"
+default:
+  timeout: 3 minutes
+  before_script: []
+  after_script: []
 
-dpm:validate:
-  extends: .dpm_base
+dpm:check-release:
+  tags: ["__DPM_PREVIEW_RUNNER_TAG__"]
   stage: validate
   script:
-    - dpm validate --all --base-path "${DPM_MANIFESTS_PATH:-.}"
+    - /usr/bin/python3 -I -S -B /opt/dpm-ci/__DPM_RUNTIME_ID__/ci-agent.py preview --config /etc/dpm-ci/client.json --config-sha256 __DPM_CONFIG_SHA256__
+  artifacts:
+    when: always
+    paths: [dpm-report.json]
+    expire_in: 1 week
   rules:
-    - changes:
-        - "**/manifest.yaml"
+    - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
+      when: always
+    - when: never
 
-# Checks that products conform to the canonical entities they declare in
-# `metadata.conforms_to`. Skipped automatically when DPM_CANONICAL_REPO_URL is
-# unset. The canonical repo is pulled at its latest state; conforms_to pins the
-# major, so a sunset (removed vN/) turns laggards red here.
-dpm:conformance:
-  extends: .dpm_base
-  stage: validate
+dpm:publish:
+  tags: ["__DPM_PUBLISH_RUNNER_TAG__"]
+  stage: publish
+  resource_group: dpm-publication
   script:
-    - |
-      if [ -z "${DPM_CANONICAL_REPO_URL}" ]; then
-        echo "DPM_CANONICAL_REPO_URL not set - skipping EDM conformance check"
-        exit 0
-      fi
-      git clone --depth 1 \
-        "https://gitlab-ci-token:${CI_JOB_TOKEN}@${DPM_CANONICAL_REPO_URL}" \
-        "${DPM_CANONICAL_REGISTRY}"
-      dpm validate-conformance --all \
-        --base-path "${DPM_MANIFESTS_PATH:-.}" \
-        --registry-path "${DPM_CANONICAL_REGISTRY}"
+    - /usr/bin/python3 -I -S -B /opt/dpm-ci/__DPM_RUNTIME_ID__/ci-agent.py publish --config /etc/dpm-ci/client.json --config-sha256 __DPM_CONFIG_SHA256__
+  artifacts:
+    when: always
+    paths: [dpm-report.json]
+    expire_in: 1 week
   rules:
-    - changes:
-        - "**/manifest.yaml"
-        - "**/schema.avsc"
+    - if: '$CI_PIPELINE_SOURCE == "push" && $CI_COMMIT_BRANCH == "main" && $CI_COMMIT_REF_PROTECTED == "true"'
+    - when: never

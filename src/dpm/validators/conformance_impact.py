@@ -25,9 +25,15 @@ import sys
 from pathlib import Path
 from typing import Any
 
-import yaml
-
-from dpm.manifest_loader import find_all_manifests
+from dpm.comparison import BranchId
+from dpm.lib.inputs import InputError, run_checked
+from dpm.manifest_loader import ManifestLoader
+from dpm.selection import (
+    add_source_arguments,
+    comparison_from_args,
+    loader_from_args,
+    snapshot_binding,
+)
 
 ENTITY_REF_RE = re.compile(r"^(?P<name>[a-z][a-z0-9_]*)@(?P<major>\d+)$")
 
@@ -46,15 +52,12 @@ def conforms_to_entity(manifest: dict[str, Any], entity: str, major: str) -> boo
     return False
 
 
-def find_conformers(base_path: Path, entity: str, major: str) -> list[dict[str, str]]:
+def find_conformers(base_path: Path, entity: str, major: str, loader: ManifestLoader | None = None) -> list[dict[str, str]]:
     """Find all products conforming to ``entity@major`` under base_path."""
+    loader = loader or ManifestLoader(base_path)
     conformers: list[dict[str, str]] = []
-    for manifest_path in find_all_manifests(base_path):
-        try:
-            with open(manifest_path, encoding="utf-8") as f:
-                manifest = yaml.safe_load(f) or {}
-        except Exception:
-            continue
+    for manifest_path in loader.find_all_manifests():
+        manifest = loader.load_manifest(manifest_path)
         if not conforms_to_entity(manifest, entity, major):
             continue
         metadata = manifest.get("metadata", {})
@@ -70,7 +73,7 @@ def find_conformers(base_path: Path, entity: str, major: str) -> list[dict[str, 
     return conformers
 
 
-def main() -> None:
+def main(argv=None) -> None:
     """Entry point."""
     parser = argparse.ArgumentParser(
         description="List data products conforming to a canonical entity version"
@@ -80,10 +83,37 @@ def main() -> None:
     parser.add_argument("--base-path", default=".", help="Base path to scan for manifests")
     parser.add_argument("--output", help="Save the JSON report to a file")
 
-    args = parser.parse_args()
+    add_source_arguments(parser, compare=True)
+    args = parser.parse_args(argv)
+    run_checked(lambda: _run(args, parser), args.output)
+
+
+def _run(args: argparse.Namespace, parser: argparse.ArgumentParser) -> None:
     major = str(args.version).split(".")[0]  # tolerate "1" or "1.0.0"
 
-    conformers = find_conformers(Path(args.base_path), args.entity, major)
+    if not ENTITY_REF_RE.fullmatch(f"{args.entity}@{major}"):
+        raise InputError("--entity/--version", "selection", "expected entity name and numeric major")
+    comparison = comparison_from_args(args) if args.base_ref or args.head_ref else None
+    snapshot = None
+    if comparison:
+        records: dict[BranchId, dict[str, Any]] = {}
+        for side, catalog in [("base", comparison.base), ("head", comparison.head)]:
+            for key, contract in catalog.contracts.items():
+                if key.kind != "data_product" or (args.entity, int(major)) not in contract.entity_refs:
+                    continue
+                owner = contract.manifest.get("metadata", {}).get("owner", {})
+                record = records.setdefault(key, {"branch_id": key.to_dict(), "name": key.product,
+                    "manifest": str(contract.path), "team": owner.get("team", ""),
+                    "email": owner.get("email", ""), "appears_in": []})
+                record["appears_in"].append(side)
+                record[side + "_manifest"] = str(contract.path)
+                if side == "head":
+                    record.update(manifest=str(contract.path), team=owner.get("team", ""), email=owner.get("email", ""))
+        conformers = list(records.values())
+    else:
+        loader = loader_from_args(args)
+        snapshot = snapshot_binding(loader)
+        conformers = find_conformers(Path(args.base_path or "."), args.entity, major, loader)
 
     print(f"\n{'=' * 60}")
     print(f"Conformers of {args.entity}@{major}: {len(conformers)}")
@@ -98,7 +128,8 @@ def main() -> None:
     if args.output:
         with open(args.output, "w", encoding="utf-8") as f:
             json.dump(
-                {"entity": args.entity, "major": major, "conformers": conformers},
+                {"status": "passed", "entity": args.entity, "major": major, "conformers": conformers, "comparison": comparison.binding if comparison else None,
+                 "snapshot": snapshot, "canonical_present": {side: (args.entity, int(major)) in catalog.canonical for side, catalog in [("base", comparison.base), ("head", comparison.head)]} if comparison else None},
                 f,
                 indent=2,
                 ensure_ascii=False,

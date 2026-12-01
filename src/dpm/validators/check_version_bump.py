@@ -13,7 +13,7 @@ current version with the version from the base branch and validates the version 
 Exit codes:
     0 - Version bump is correct
     1 - Version bump is incorrect or missing
-    2 - Error reading files or running git
+    1 - Cannot validate because an input or Git operation failed
 
 Usage:
     python check_version_bump.py --breaking-changes-file report.json
@@ -28,13 +28,14 @@ Examples:
 """
 
 import argparse
-import json
 import re
-import subprocess
 import sys
-from pathlib import Path
 
-import yaml
+from dpm.comparison import Version
+from dpm.lib.common import get_file_at_ref
+from dpm.lib.inputs import parse_manifest, run_checked, write_json
+from dpm.selection import add_release_arguments, add_source_arguments
+from dpm.validators.check_release import evaluate
 
 
 def parse_semver(version: str) -> tuple[int, int, int]:
@@ -63,17 +64,11 @@ def parse_semver(version: str) -> tuple[int, int, int]:
 
 def get_version_at_ref(file_path: str, ref: str) -> str:
     """Get manifest version at specific git ref."""
-    try:
-        result = subprocess.run(
-            ["git", "show", f"{ref}:{file_path}"],
-            capture_output=True,
-            text=True,
-            check=True,
-        )
-        manifest = yaml.safe_load(result.stdout)
-        return manifest.get("manifest_version", "0.0.0")
-    except subprocess.CalledProcessError:
-        return "0.0.0"  # New file
+    content = get_file_at_ref(file_path, ref)
+    if content is None:
+        return "0.0.0"  # Proven absent in a valid commit.
+    manifest = parse_manifest(content, f"{ref}:{file_path}")
+    return Version.parse(manifest.get("manifest_version"), f"{ref}:{file_path}").text
 
 
 def check_version_bump(
@@ -125,82 +120,27 @@ def check_version_bump(
     return True, f"PATCH version bump correct: {old_version} -> {new_version}"
 
 
-def main():
-    parser = argparse.ArgumentParser(description="Check version bump correctness")
-    parser.add_argument(
-        "--breaking-changes-file",
-        required=True,
-        help="Path to breaking changes report JSON",
-    )
-    parser.add_argument(
-        "--base-ref",
-        default="origin/main",
-        help="Base git ref",
-    )
-    
-    args = parser.parse_args()
-    
-    # Load breaking changes report
-    with open(args.breaking_changes_file) as f:
-        report = json.load(f)
-    
-    changes = report.get("changes", [])
+def main(argv=None):
+    parser = argparse.ArgumentParser(description="Check snapshot-based version and semantic requirements")
+    parser.add_argument("--breaking-changes-file", help="Optional bound report; actual snapshots are always rechecked")
+    parser.add_argument("--output", help="Output JSON report")
+    add_source_arguments(parser, compare=True)
+    add_release_arguments(parser)
+    args = parser.parse_args(argv)
+    run_checked(lambda: _run(args, parser), args.output)
 
-    # Group changes by manifest
-    manifests = {}
-    for change in changes:
-        manifest = change.get("manifest", "unknown")
-        if manifest not in manifests:
-            manifests[manifest] = {"breaking": False, "non_breaking": False}
-        if change.get("change_type") == "breaking":
-            manifests[manifest]["breaking"] = True
-        elif change.get("change_type") == "non_breaking":
-            manifests[manifest]["non_breaking"] = True
-    
-    print(f"{'=' * 50}")
-    print("VERSION CHECK REPORT")
-    print(f"{'=' * 50}")
-    
-    all_valid = True
-    
-    # Find changed manifest files
-    for domain_path in Path("examples").rglob("manifest.yaml"):
-        manifest_name = domain_path.parent.name
-        
-        if manifest_name not in manifests:
-            continue
-        
-        manifest_info = manifests[manifest_name]
-        
-        # Get versions
-        old_version = get_version_at_ref(str(domain_path), args.base_ref)
-        
-        with open(domain_path) as f:
-            new_manifest = yaml.safe_load(f)
-        new_version = new_manifest.get("manifest_version", "0.0.0")
-        
-        # Check version bump
-        is_valid, message = check_version_bump(
-            old_version,
-            new_version,
-            manifest_info["breaking"],
-            manifest_info["non_breaking"],
-        )
-        
-        if is_valid:
-            print(f"\n✅ {manifest_name}: {message}")
-        else:
-            print(f"\n❌ {manifest_name}: {message}")
-            all_valid = False
-    
-    print(f"\n{'=' * 50}")
-    
-    if all_valid:
-        print("✅ All version bumps are correct")
-        sys.exit(0)
-    else:
-        print("❌ Version bump errors found")
-        sys.exit(1)
+
+def _run(args, parser):
+    report = evaluate(args)
+    if args.output:
+        write_json(args.output, report)
+    print(f"VERSION CHECK: {report['status']} ({report['operation']})")
+    for item in report["contracts"]:
+        print(f"{item['manifest']}@{item['major']}: {item['status']} — {item.get('version_message', item.get('lifecycle', 'unverified'))}")
+        for finding in item["findings"]:
+            print(f"  {finding['code']}: {finding['message']}")
+    print("Version check alone does not authorize a release; use check-release for all local gates.")
+    sys.exit(0 if report["status"] == "passed" else 1)
 
 
 if __name__ == "__main__":

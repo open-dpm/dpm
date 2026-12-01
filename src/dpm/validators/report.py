@@ -11,6 +11,8 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from enum import Enum
 
+from dpm.lib.inputs import InputError
+
 
 class Severity(str, Enum):
     """Severity levels for findings."""
@@ -45,6 +47,18 @@ class ValidationReport:
         if finding.severity == Severity.ERROR:
             self.passed = False
 
+    def add_input_error(self, error: InputError) -> None:
+        self.add_finding(Finding(rule=error.status, severity=Severity.ERROR,
+                                 message=str(error), path=error.source))
+
+    @property
+    def status(self) -> str:
+        if any(f.rule == "cannot_validate" for f in self.findings):
+            return "cannot_validate"
+        if any(f.rule == "unsupported" for f in self.findings):
+            return "unsupported"
+        return "passed" if self.passed else "failed"
+
     @property
     def error_count(self) -> int:
         """Count of error findings."""
@@ -63,7 +77,7 @@ class ValidationReport:
 
 def print_report(report: ValidationReport) -> None:
     """Print a validation report to stdout."""
-    status = "OK" if report.passed else "FAILED"
+    status = report.status.upper() if report.status in ("cannot_validate", "unsupported") else ("OK" if report.passed else "FAILED")
     print(f"\n{'=' * 60}")
     print(f"Manifest: {report.manifest_path}")
     print(f"Status: {status}")

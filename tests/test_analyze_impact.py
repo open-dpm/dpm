@@ -3,10 +3,12 @@
 import json
 import sys
 from pathlib import Path
-from unittest.mock import MagicMock, patch
+from unittest.mock import patch
 
 import pytest
 import yaml
+
+from dpm.lib.inputs import InputError
 
 # Add parent directory to Python path for imports
 sys.path.insert(0, str(Path(__file__).parent.parent))
@@ -340,14 +342,14 @@ class TestLoadManifest:
         assert loaded["manifest_version"] == "2.1.0"
 
     def test_load_manifest_file_not_found(self):
-        """Return None when manifest file doesn't exist."""
-        result = load_manifest("/nonexistent/path/manifest.yaml")
-        assert result is None
+        """Refuse when the required manifest cannot be read."""
+        with pytest.raises(InputError, match="read"):
+            load_manifest("/nonexistent/path/manifest.yaml")
 
     def test_load_manifest_directory_without_manifest_yaml(self, tmp_path):
-        """Return None when directory doesn't contain manifest.yaml."""
-        result = load_manifest(str(tmp_path))
-        assert result is None
+        """Refuse a directory without the required manifest."""
+        with pytest.raises(InputError, match="read"):
+            load_manifest(str(tmp_path))
 
     def test_load_manifest_invalid_yaml(self, tmp_path):
         """Handle invalid YAML gracefully."""
@@ -400,9 +402,9 @@ class TestAnalyzeManifestImpact:
         assert assessment.notification_required is False
 
     def test_analyze_impact_missing_manifest(self):
-        """Return None when manifest file doesn't exist."""
-        assessment = analyze_manifest_impact("/nonexistent/manifest.yaml", "breaking")
-        assert assessment is None
+        """Refuse when the required manifest cannot be read."""
+        with pytest.raises(InputError, match="read"):
+            analyze_manifest_impact("/nonexistent/manifest.yaml", "breaking")
 
     def test_analyze_impact_no_consumers(self, manifest_no_consumers):
         """Analysis with no consumers."""
@@ -472,11 +474,10 @@ class TestLoadBreakingChangesReport:
         assert result["changes"][0]["change_type"] == "breaking"
 
     def test_load_missing_report(self, tmp_path):
-        """Return empty report when file doesn't exist."""
+        """Refuse a missing upstream report."""
         report_path = tmp_path / "nonexistent.json"
-        result = load_breaking_changes_report(str(report_path))
-
-        assert result == {"changes": []}
+        with pytest.raises(InputError, match="read"):
+            load_breaking_changes_report(str(report_path))
 
     def test_load_empty_report(self, tmp_path):
         """Load empty but valid report."""
@@ -510,66 +511,50 @@ class TestLoadBreakingChangesReport:
 
 
 class TestGetChangedManifests:
-    """Tests for get_changed_manifests function."""
+    """Real commit/resource discovery through the common catalogue."""
 
-    @patch("subprocess.run")
-    def test_get_changed_manifests_success(self, mock_run):
-        """Successfully get changed manifests."""
-        mock_run.return_value = MagicMock(
-            stdout="examples/sales/orders/manifest.yaml\nexamples/sales/invoices/schema.avsc\n",
-            returncode=0,
-        )
+    def test_get_changed_manifests_success(self, contract_repo):
+        root, git, write, checkpoint = contract_repo
+        first = write("contracts/one")
+        base = checkpoint("base")
+        (first.parent / "data.avsc").write_text('{"type":"record","name":"Record","fields":[]}')
+        write("contracts/elsewhere/two", name="invoices")
+        head = checkpoint("changed resources")
+        result = get_changed_manifests(base, head, base_path="contracts")
+        assert 'contracts/one' in result
+        assert len(result) == 2
 
-        manifests = get_changed_manifests("origin/main", "HEAD")
+    def test_get_changed_manifests_git_failure(self, contract_repo):
+        root, git, write, checkpoint = contract_repo
+        with pytest.raises(InputError, match="git"):
+            get_changed_manifests("missing-ref", "HEAD")
 
-        assert "examples/sales/orders" in manifests
-        assert "examples/sales/invoices" in manifests
-        mock_run.assert_called_once()
+    def test_get_changed_manifests_no_changes(self, contract_repo):
+        root, git, write, checkpoint = contract_repo
+        first = write("contracts/one")
+        base = checkpoint("base")
+        assert get_changed_manifests(base, base, base_path="contracts") == []
 
-    @patch("subprocess.run")
-    def test_get_changed_manifests_git_failure(self, mock_run):
-        """Handle git command failure."""
-        import subprocess
-        mock_run.side_effect = subprocess.CalledProcessError(1, "git")
+    def test_get_changed_manifests_non_domain_files(self, contract_repo):
+        root, git, write, checkpoint = contract_repo
+        first = write("contracts/one")
+        base = checkpoint("base")
+        (root / "README.md").write_text("outside selected root")
+        head = checkpoint("unrelated file")
+        assert get_changed_manifests(base, head, base_path="contracts") == []
 
-        manifests = get_changed_manifests("origin/main", "HEAD")
-
-        assert manifests == []
-
-    @patch("subprocess.run")
-    def test_get_changed_manifests_no_changes(self, mock_run):
-        """Handle no changed files."""
-        mock_run.return_value = MagicMock(stdout="", returncode=0)
-
-        manifests = get_changed_manifests("origin/main", "HEAD")
-
-        assert manifests == []
-
-    @patch("subprocess.run")
-    def test_get_changed_manifests_non_domain_files(self, mock_run):
-        """Ignore files outside examples/."""
-        mock_run.return_value = MagicMock(
-            stdout="README.md\nci/script.py\ndocs/guide.md\n",
-            returncode=0,
-        )
-
-        manifests = get_changed_manifests("origin/main", "HEAD")
-
-        assert manifests == []
-
-    @patch("subprocess.run")
-    def test_get_changed_manifests_custom_refs(self, mock_run):
-        """Use custom git refs."""
-        mock_run.return_value = MagicMock(
-            stdout="examples/test/entity/manifest.yaml\n",
-            returncode=0,
-        )
-
-        manifests = get_changed_manifests("v1.0.0", "v2.0.0")
-
-        call_args = mock_run.call_args
-        assert "v1.0.0" in call_args[0][0]
-        assert "v2.0.0" in call_args[0][0]
+    def test_get_changed_manifests_custom_refs(self, contract_repo):
+        root, git, write, checkpoint = contract_repo
+        first = write("contracts/one")
+        base = checkpoint("base")
+        (first.parent / "data.avsc").write_text('{"type":"record","name":"Record","fields":[]}')
+        head = checkpoint("changed resources")
+        git("tag", "v1.0.0", base)
+        git("tag", "v2.0.0", head)
+        base, head = "v1.0.0", "v2.0.0"
+        result = get_changed_manifests(base, head, base_path="contracts")
+        assert 'contracts/one' in result
+        assert len(result) == 1
 
 
 # ═══════════════════════════════════════════════════════════════════════════
@@ -599,7 +584,7 @@ class TestMainFunction:
             mock_load_report.return_value = {"changes": []}
 
             with patch("sys.argv", [
-                "analyze_impact.py",
+                "analyze_impact.py", "--local",
                 "--output", str(output_file),
                 "--manifest", str(manifest_path),
             ]):
@@ -615,7 +600,7 @@ class TestMainFunction:
         mock_load_report.return_value = {"changes": []}
 
         with patch("sys.argv", [
-            "analyze_impact.py",
+            "analyze_impact.py", "--local",
             "--manifest", str(manifest_path),
         ]):
             with pytest.raises(SystemExit) as exc_info:
@@ -654,14 +639,15 @@ class TestMainFunction:
         # Map entity name (from path) to breaking change type
         mock_load_report.return_value = {
             "changes": [
-                {"manifest": "critical_entity", "change_type": "breaking"}
+                {"manifest": "test/critical_data", "change_type": "breaking"}
             ]
         }
 
         with patch("sys.argv", [
-            "analyze_impact.py",
+            "analyze_impact.py", "--local",
             "--manifest", str(manifest_path),
             "--breaking-changes-file", "dummy.json",
+            "--output", str(tmp_path / "impact.json"),
         ]):
             with pytest.raises(SystemExit) as exc_info:
                 from dpm.validators.analyze_impact import main
@@ -669,6 +655,10 @@ class TestMainFunction:
 
             # Should exit with 1 (critical risk from breaking change with critical consumer)
             assert exc_info.value.code == 1
+
+        report = json.loads((tmp_path / "impact.json").read_text())
+        assert report["status"] == "failed"
+        assert report["risk_summary"]["critical"] == 1
 
 
 # ═══════════════════════════════════════════════════════════════════════════

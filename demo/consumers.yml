@@ -1,0 +1,13 @@
+version: '1.0'
+consumers:
+- id: reporting
+  product: orders/orders
+  version: 1.0.0
+  team: analytics
+  contact: analytics@example.com
+  criticality: critical
+- id: customer_service
+  product: orders/orders
+  version: 2.0.0
+  team: customer-service
+  contact: service@example.com

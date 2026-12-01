@@ -8,8 +8,7 @@
     {
       "name": "{field_id}",
       "type": "string",
-      "doc": "Unique identifier",
-      "logicalType": "uuid"
+      "doc": "Unique identifier (string; UUID validation is outside the supported profile)"
     },
     {
       "name": "{field_name}",
@@ -23,16 +22,8 @@
     },
     {
       "name": "{field_status}",
-      "type": {
-        "type": "enum",
-        "name": "{EntityName}Status",
-        "symbols": [
-          "active",
-          "inactive",
-          "pending"
-        ]
-      },
-      "doc": "Record status"
+      "type": "string",
+      "doc": "Record status, for example active or inactive; allowed-value validation is not provided by this profile"
     },
     {
       "name": "{nullable_field}",

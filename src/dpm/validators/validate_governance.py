@@ -6,7 +6,6 @@ This script checks manifests against governance requirements:
 - Required fields in manifest.yaml
 - Completeness of owner information
 - Compliance with PII tagging requirements
-- Quality-rule coverage
 - SLA documentation
 - Lineage documentation
 - Changelog maintenance
@@ -23,14 +22,17 @@ import sys
 from pathlib import Path
 from typing import Any
 
-import yaml
-
-from dpm.manifest_loader import find_all_manifests
+from dpm.lib.inputs import (
+    InputError,
+    run_checked,
+)
+from dpm.manifest_loader import REMOVED_QUALITY_RULES_MESSAGE, ManifestLoader
+from dpm.selection import add_source_arguments, loader_from_args, snapshot_binding
 from dpm.validators.report import Finding, Severity, ValidationReport, print_report
 
 # Manifests with this kind describe a canonical entity (a definition without
 # rows), not a data product. Such manifests get a relaxed governance profile:
-# no SLA, quality rules, or lineage are required.
+# no SLA or lineage are required.
 CANONICAL_ENTITY_KIND = "canonical_entity"
 
 
@@ -59,27 +61,31 @@ class GovernanceValidator:
     # Criticality tags requiring special handling
     CRITICAL_TAGS = ["critical", "tier-1"]
 
-    def __init__(self, manifests_base: Path) -> None:
+    def __init__(self, manifests_base: Path, loader: ManifestLoader | None = None) -> None:
         """Initialize the validator with the manifests base path."""
         self.manifests_base = manifests_base
+        self.loader = loader or ManifestLoader(manifests_base)
 
     def validate_manifest(self, manifest_path: Path) -> ValidationReport:
-        """Validate a single manifest."""
         report = ValidationReport(manifest_path=str(manifest_path))
-
         try:
-            with open(manifest_path, encoding="utf-8") as f:
-                manifest = yaml.safe_load(f)
-        except Exception as e:
+            self._validate_manifest(manifest_path, report)
+        except InputError as error:
+            report.add_input_error(error)
+        return report
+
+    def _validate_manifest(self, manifest_path: Path, report: ValidationReport) -> None:
+        manifest = self.loader.load_manifest(manifest_path)
+
+        if "quality_rules" in manifest:
             report.add_finding(
                 Finding(
-                    rule="parse_manifest",
+                    rule="quality_rules_removed",
                     severity=Severity.ERROR,
-                    message=f"Manifest parsing error: {e}",
-                    path=str(manifest_path),
+                    message=REMOVED_QUALITY_RULES_MESSAGE,
+                    path="quality_rules",
                 )
             )
-            return report
 
         # Rules that apply to every manifest, including canonical entities.
         self._validate_version_fields(manifest, report)
@@ -89,16 +95,19 @@ class GovernanceValidator:
         self._validate_changelog(manifest, report)
 
         # A canonical entity is a definition without rows: it carries no data,
-        # so quality rules, SLA, lineage, PII and runbook requirements do not
+        # so SLA, lineage, PII and runbook requirements do not
         # apply. A data product is held to the full profile.
         if not is_canonical_entity(manifest):
             self._validate_pii(manifest, manifest_path, report)
-            self._validate_quality_rules(manifest, manifest_path, report)
             self._validate_sla(manifest, manifest_path, report)
             self._validate_lineage(manifest, report)
             self._validate_critical_manifest_requirements(manifest, report)
 
-        return report
+        for role in ("semantics", "runbook"):
+            reference = manifest.get(role, {}).get("file")
+            if reference is not None:
+                self.loader.source.text(self.loader.resource(manifest_path, reference))
+        return
 
     def _validate_version_fields(
         self, manifest: dict[str, Any], report: ValidationReport
@@ -254,6 +263,10 @@ class GovernanceValidator:
             return
 
         # Cross-check the product-level flag against per-field PII annotations.
+        # A missing declaration already has schema_reference; there is no input
+        # to cross-check. A declared but unreadable resource must still refuse.
+        if not manifest.get("schema", {}).get("file"):
+            return
         pii_fields = [
             f.get("name")
             for f in self._load_schema_fields(manifest, manifest_path)
@@ -281,21 +294,8 @@ class GovernanceValidator:
                 )
             )
 
-    def _load_schema_fields(
-        self, manifest: dict[str, Any], manifest_path: Path
-    ) -> list[dict[str, Any]]:
-        """Load the Avro schema field list, or return [] if unavailable."""
-        schema_file = manifest.get("schema", {}).get("file")
-        if not schema_file:
-            return []
-        schema_path = manifest_path.parent / schema_file
-        try:
-            with open(schema_path, encoding="utf-8") as f:
-                schema = json.load(f)
-        except (OSError, json.JSONDecodeError):
-            return []
-        fields = schema.get("fields", [])
-        return fields if isinstance(fields, list) else []
+    def _load_schema_fields(self, manifest: dict[str, Any], manifest_path: Path) -> list[dict[str, Any]]:
+        return self.loader.load_manifest_avro(manifest, manifest_path).fields
 
     def _validate_schema_reference(
         self, manifest: dict[str, Any], manifest_path: Path, report: ValidationReport
@@ -315,7 +315,7 @@ class GovernanceValidator:
             return
 
         schema_path = manifest_path.parent / schema["file"]
-        if not schema_path.exists():
+        if self.loader.source.kind(schema_path) != "file":
             report.add_finding(
                 Finding(
                     rule="schema_exists",
@@ -324,53 +324,8 @@ class GovernanceValidator:
                     path="schema.file",
                 )
             )
-
-    def _validate_quality_rules(
-        self, manifest: dict[str, Any], manifest_path: Path, report: ValidationReport
-    ) -> None:
-        """Validate quality rules configuration."""
-        quality = manifest.get("quality_rules", {})
-
-        if "file" not in quality:
-            report.add_finding(
-                Finding(
-                    rule="quality_rules_reference",
-                    severity=Severity.WARNING,
-                    message="No quality rules file referenced",
-                    path="quality_rules.file",
-                    suggestion="Add quality rules for data validation",
-                )
-            )
-            return
-
-        rules_path = manifest_path.parent / quality["file"]
-        if not rules_path.exists():
-            report.add_finding(
-                Finding(
-                    rule="quality_rules_exists",
-                    severity=Severity.ERROR,
-                    message=f"Quality rules file not found: {quality['file']}",
-                    path="quality_rules.file",
-                )
-            )
-            return
-
-        # Check that quality rules have at least some rules
-        try:
-            with open(rules_path, encoding="utf-8") as f:
-                rules_content = yaml.safe_load(f)
-                rules = rules_content.get("rules", [])
-                if len(rules) < 1:
-                    report.add_finding(
-                        Finding(
-                            rule="quality_rules_empty",
-                            severity=Severity.WARNING,
-                            message="Quality rules file has no rules defined",
-                            path=str(rules_path),
-                        )
-                    )
-        except Exception:
-            pass  # File parsing issues handled elsewhere
+        # A present reference must be readable/decodable even when PII is unspecified.
+        self._load_schema_fields(manifest, manifest_path)
 
     def _validate_sla(
         self, manifest: dict[str, Any], manifest_path: Path, report: ValidationReport
@@ -391,7 +346,7 @@ class GovernanceValidator:
             return
 
         sla_path = manifest_path.parent / sla["file"]
-        if not sla_path.exists():
+        if self.loader.source.kind(sla_path) != "file":
             report.add_finding(
                 Finding(
                     rule="sla_exists",
@@ -400,6 +355,11 @@ class GovernanceValidator:
                     path="sla.file",
                 )
             )
+        sla_path = self.loader.resource(manifest_path, sla["file"])
+        if sla_path.suffix in (".yaml", ".yml"):
+            self.loader.source.yaml(sla_path)
+        else:
+            self.loader.source.text(sla_path)
 
     def _validate_lineage(
         self, manifest: dict[str, Any], report: ValidationReport
@@ -555,7 +515,7 @@ class GovernanceValidator:
             )
 
 
-def main() -> None:
+def main(argv=None) -> None:
     """Entry point."""
     parser = argparse.ArgumentParser(
         description="Validate manifest compliance with Data Governance requirements"
@@ -584,32 +544,33 @@ def main() -> None:
         help="Base path for manifests (default: current directory)",
     )
 
-    args = parser.parse_args()
-    base_path = Path(args.base_path)
+    add_source_arguments(parser)
+    args = parser.parse_args(argv)
+    run_checked(lambda: _run(args, parser), args.output)
 
-    validator = GovernanceValidator(base_path)
+
+def _run(args: argparse.Namespace, parser: argparse.ArgumentParser) -> None:
+    base_path = Path(args.base_path or ".")
+
+    loader = loader_from_args(args)
+    validator = GovernanceValidator(base_path, loader)
     reports: list[ValidationReport] = []
 
     if args.manifest:
         manifest_path = Path(args.manifest)
-        if not manifest_path.exists():
-            print(f"Manifest not found: {manifest_path}", file=sys.stderr)
-            sys.exit(1)
         reports.append(validator.validate_manifest(manifest_path))
 
     elif args.all or args.domain:
-        manifests = find_all_manifests(base_path, args.domain)
+        manifests = loader.find_all_manifests(args.domain)
         if not manifests:
-            print("No manifests found", file=sys.stderr)
-            sys.exit(1)
+            raise InputError(loader.source.label(loader.base_path), "discover", "no manifests found under selected catalogue roots")
 
         print(f"Manifests found: {len(manifests)}")
         for manifest_path in manifests:
             reports.append(validator.validate_manifest(manifest_path))
 
     else:
-        parser.print_help()
-        sys.exit(1)
+        raise InputError("manifest selection", "selection", "provide a manifest path, --all or --domain")
 
     # Print reports
     for report in reports:
@@ -630,7 +591,10 @@ def main() -> None:
 
     # Save the JSON report
     if args.output:
-        json_report = {
+        json_report: dict = {
+            "status": ("cannot_validate" if any(r.status == "cannot_validate" for r in reports)
+                       else "unsupported" if any(r.status == "unsupported" for r in reports)
+                       else "failed" if failed else "passed"),
             "summary": {
                 "total_manifests": len(reports),
                 "passed": passed,
@@ -641,6 +605,7 @@ def main() -> None:
             "reports": [
                 {
                     "manifest": r.manifest_path,
+                    "status": r.status,
                     "passed": r.passed,
                     "findings": [
                         {
@@ -656,6 +621,8 @@ def main() -> None:
                 for r in reports
             ],
         }
+        if snapshot_binding(loader):
+            json_report["snapshot"] = snapshot_binding(loader)
         with open(args.output, "w", encoding="utf-8") as f:
             json.dump(json_report, f, indent=2, ensure_ascii=False)
         print(f"\nJSON report saved to: {args.output}")

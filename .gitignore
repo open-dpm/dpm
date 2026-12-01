@@ -8,6 +8,13 @@ build/
 .venv/
 venv/
 .pytest_cache/
+.mypy_cache/
+.ruff_cache/
+*.swp
+*.swo
+.env
+.env.*
+!.env.example
 .coverage
 htmlcov/
 
@@ -20,9 +27,33 @@ htmlcov/
 
 # Local notes (not published)
 PHASES.local.md
+/.ai-review/
+/.dpm-stand/
+/.demo_env
+/.demo.env.swp
 
 # CI artifacts
 *.log
 breaking_changes_report.json
 impact_report.json
 suggested_versions.json
+
+# Private rehearsal material and superseded demo snapshots
+/docs/demo/claims-matrix.md
+/docs/demo/format-neutral-schema-adr.md
+/docs/demo/retail-metric-contract.md
+/docs/demo/stage-0-status.md
+/demo/releases/
+/sales-presentation/*.pdf
+/sales-presentation/*.pptx
+/sales-presentation/screenshots/
+/sales-presentation/orders-demo/*.mp4
+
+# Workstation-specific GitLab bootstrap and live acceptance fixtures
+/dev/gitlab-local/acceptance.py
+/dev/gitlab-local/control.py
+/dev/gitlab-local/integration_private.py
+/dev/gitlab-local/orders_showcase.py
+/dev/gitlab-local/compose.yaml
+/dev/gitlab-local/Dockerfile.gitlab
+/dev/gitlab-local/Dockerfile.runner

@@ -23,7 +23,7 @@ Exit codes:
 
 Usage:
     python validate_conformance.py examples/orders/orders/manifest.yaml --registry-path examples/canonical
-    python validate_conformance.py --all --base-path . --registry-path examples/canonical
+    python validate_conformance.py --all --base-path examples --registry-path examples/canonical
 """
 
 from __future__ import annotations
@@ -35,10 +35,18 @@ import sys
 from pathlib import Path
 from typing import Any
 
-import yaml
-
-from dpm.manifest_loader import find_all_manifests
-from dpm.validators.detect_breaking_changes import is_avro_nullable, is_compatible_type_change
+from dpm.avro import check_types, is_nullable
+from dpm.comparison import Catalog
+from dpm.lib.inputs import InputError, run_checked
+from dpm.manifest_loader import ManifestLoader
+from dpm.policy import declarations, identity, requirement
+from dpm.selection import (
+    add_source_arguments,
+    comparison_from_args,
+    loader_from_args,
+    snapshot_binding,
+)
+from dpm.sources import GitSource
 from dpm.validators.report import Finding, Severity, ValidationReport, print_report
 from dpm.validators.validate_manifest import CANONICAL_ENTITY_KIND
 
@@ -49,40 +57,47 @@ ENTITY_REF_RE = re.compile(r"^(?P<name>[a-z][a-z0-9_]*)@(?P<major>\d+)$")
 class ConformanceValidator:
     """Validates data products against canonical entity definitions."""
 
-    def __init__(self, registry_base: Path) -> None:
+    def __init__(self, registry_base: Path, loader: ManifestLoader | None = None, *,
+                 product_loader: ManifestLoader | None = None, enforce_demo_policy: bool = False) -> None:
         """Initialize with the canonical registry base directory.
 
         Args:
-            registry_base: Directory containing ``<entity>/v<major>/`` folders.
+            registry_base: Explicit canonical catalogue; layout is unrestricted.
         """
         self.registry_base = registry_base
+        self.loader = loader or ManifestLoader()
+        self.product_loader = product_loader or self.loader
+        self._registry: Catalog | None = None
+        self._registry_key: tuple | None = None
+        self.enforce_demo_policy = enforce_demo_policy
 
     def validate_manifest(self, manifest_path: Path) -> ValidationReport:
-        """Validate a single product manifest's conformance declarations."""
         report = ValidationReport(manifest_path=str(manifest_path))
-
         try:
-            with open(manifest_path, encoding="utf-8") as f:
-                manifest = yaml.safe_load(f) or {}
-        except Exception as e:
-            report.add_finding(
-                Finding(
-                    rule="parse_manifest",
-                    severity=Severity.ERROR,
-                    message=f"Manifest parsing error: {e}",
-                    path=str(manifest_path),
-                )
-            )
-            return report
+            self._validate_manifest(manifest_path, report)
+        except InputError as error:
+            report.add_input_error(error)
+        return report
+
+    def _validate_manifest(self, manifest_path: Path, report: ValidationReport) -> None:
+        manifest = self.product_loader.load_manifest(manifest_path)
 
         # A canonical entity does not conform to anything; nothing to check.
         if manifest.get("kind") == CANONICAL_ENTITY_KIND:
-            return report
+            return
 
-        conforms_to = manifest.get("metadata", {}).get("conforms_to")
+        try:
+            conforms_to = declarations(manifest, str(manifest_path))
+        except InputError as error:
+            report.add_finding(Finding(rule="conforms_to_malformed", severity=Severity.ERROR, message=error.cause, path="metadata.conforms_to"))
+            return
+        required = requirement(identity(manifest)) if self.enforce_demo_policy else None
+        if required and required["entity"] not in {entry["entity"] for entry in conforms_to}:
+            report.add_finding(Finding(rule="policy_required_entity", severity=Severity.ERROR,
+                message=f"DPM policy requires {required['entity']} for {identity(manifest)}", path="metadata.conforms_to"))
         if not conforms_to:
             # Outside the EDM: a plain contract, no conformance to enforce.
-            return report
+            return
 
         if not isinstance(conforms_to, list):
             report.add_finding(
@@ -94,9 +109,12 @@ class ConformanceValidator:
                     suggestion="Use a list: 'conforms_to: [{entity: customer@1}]'",
                 )
             )
-            return report
+            return
 
-        product_fields = self._load_schema_fields(manifest, manifest_path)
+        if self.loader.source.kind(self.registry_base) != "directory":
+            raise InputError(self.registry_base, "read", "canonical registry directory is unavailable")
+
+        product_fields = self.product_loader.load_manifest_avro(manifest, manifest_path).fields
         product_by_name: dict[str, dict[str, Any]] = {}
         for fld in product_fields:
             fname = fld.get("name")
@@ -106,7 +124,7 @@ class ConformanceValidator:
         for index, entry in enumerate(conforms_to):
             self._validate_entry(entry, index, product_by_name, report)
 
-        return report
+        return
 
     def _validate_entry(
         self,
@@ -146,8 +164,10 @@ class ConformanceValidator:
 
         name = match.group("name")
         major = match.group("major")
-        rename = entry.get("rename") or {}
-        if not isinstance(rename, dict):
+        rename = entry.get("rename", {})
+        if not isinstance(rename, dict) or any(
+            not isinstance(k, str) or not isinstance(v, str) for k, v in rename.items()
+        ):
             report.add_finding(
                 Finding(
                     rule="conforms_to_malformed",
@@ -158,47 +178,23 @@ class ConformanceValidator:
             )
             return
 
-        entity_dir = self.registry_base / name / f"v{major}"
-        entity_manifest_path = entity_dir / "manifest.yaml"
-
-        if not (self.registry_base / name).is_dir():
-            report.add_finding(
-                Finding(
-                    rule="conforms_to_unknown_entity",
-                    severity=Severity.ERROR,
-                    message=f"Unknown canonical entity '{name}' (not found in registry)",
-                    path=f"{path}.entity",
-                    suggestion=f"Register '{name}' in the canonical registry, or fix the reference",
-                )
-            )
+        registry_key = (self.loader.source.identity, self.loader.source.path(self.registry_base))
+        if not isinstance(self.loader.source, GitSource) or self._registry_key != registry_key:
+            self._registry = Catalog(self.loader.source, self.registry_base, self.registry_base)
+            self._registry_key = registry_key
+        assert self._registry is not None
+        entity = self._registry.canonical.get((name, int(major)))
+        if entity is None:
+            known_name = any(key[0] == name for key in self._registry.canonical)
+            report.add_finding(Finding(
+                rule="conforms_to_unresolved_version" if known_name else "conforms_to_unknown_entity",
+                severity=Severity.ERROR,
+                message=f"Canonical entity {name}@{major} is absent from selected registry snapshot",
+                path=f"{path}.entity",
+            ))
             return
-
-        if not entity_manifest_path.exists():
-            report.add_finding(
-                Finding(
-                    rule="conforms_to_unresolved_version",
-                    severity=Severity.ERROR,
-                    message=f"Canonical entity '{name}' has no version v{major} (sunset or never existed)",
-                    path=f"{path}.entity",
-                    suggestion=f"Migrate to an available major version of '{name}'",
-                )
-            )
-            return
-
-        try:
-            with open(entity_manifest_path, encoding="utf-8") as f:
-                entity_manifest = yaml.safe_load(f) or {}
-        except Exception as e:
-            report.add_finding(
-                Finding(
-                    rule="conforms_to_unresolved_version",
-                    severity=Severity.ERROR,
-                    message=f"Cannot read canonical entity '{ref}': {e}",
-                    path=f"{path}.entity",
-                )
-            )
-            return
-
+        entity_manifest = entity.manifest
+        entity_dir = entity.path.parent
         if entity_manifest.get("kind") != CANONICAL_ENTITY_KIND:
             report.add_finding(
                 Finding(
@@ -238,11 +234,19 @@ class ConformanceValidator:
     ) -> None:
         """Check the product carries every mandatory attribute, compatibly typed."""
         entity_fields = self._load_schema_fields(entity_manifest, entity_dir / "manifest.yaml")
+        attributes = {field["name"] for field in entity_fields}
+        if any(key not in attributes or value not in product_by_name for key, value in rename.items()):
+            report.add_finding(Finding(rule="conformance_invalid_rename", severity=Severity.ERROR,
+                message="rename must map existing canonical attributes to existing product fields", path=path + ".rename"))
+        mandatory_targets = [rename.get(field["name"], field["name"]) for field in entity_fields if not is_nullable(field.get("type"))]
+        if len(mandatory_targets) != len(set(mandatory_targets)):
+            report.add_finding(Finding(rule="conformance_noninjective_rename", severity=Severity.ERROR,
+                message="mandatory canonical attributes must map to distinct physical fields", path=path + ".rename"))
 
         # Mandatory canonical attributes are the non-nullable top-level fields.
         for attr in entity_fields:
             attr_name = attr.get("name")
-            if not attr_name or is_avro_nullable(attr):
+            if not attr_name or is_nullable(attr.get("type")):
                 continue
 
             physical_name = rename.get(attr_name, attr_name)
@@ -266,7 +270,7 @@ class ConformanceValidator:
                 )
                 continue
 
-            if not is_compatible_type_change(product_field.get("type"), attr.get("type")):
+            if not check_types(product_field.get("type"), attr.get("type")):
                 report.add_finding(
                     Finding(
                         rule="conformance_type_mismatch",
@@ -281,7 +285,7 @@ class ConformanceValidator:
             # A mandatory canonical attribute cannot be satisfied by a nullable
             # field: that would allow the attribute to be absent, contradicting
             # the entity's guarantee.
-            if is_avro_nullable(product_field):
+            if is_nullable(product_field.get("type")):
                 report.add_finding(
                     Finding(
                         rule="conformance_nullable_attribute",
@@ -293,24 +297,11 @@ class ConformanceValidator:
                     )
                 )
 
-    def _load_schema_fields(
-        self, manifest: dict[str, Any], manifest_path: Path
-    ) -> list[dict[str, Any]]:
-        """Load the top-level Avro schema fields, or [] if unavailable."""
-        schema_file = manifest.get("schema", {}).get("file")
-        if not schema_file:
-            return []
-        schema_path = manifest_path.parent / schema_file
-        try:
-            with open(schema_path, encoding="utf-8") as f:
-                schema = json.load(f)
-        except (OSError, json.JSONDecodeError):
-            return []
-        fields = schema.get("fields", [])
-        return fields if isinstance(fields, list) else []
+    def _load_schema_fields(self, manifest: dict[str, Any], manifest_path: Path) -> list[dict[str, Any]]:
+        return self.loader.load_manifest_avro(manifest, manifest_path).fields
 
 
-def main() -> None:
+def main(argv=None) -> None:
     """Entry point."""
     parser = argparse.ArgumentParser(
         description="Validate data product conformance to the canonical Enterprise Data Model"
@@ -321,31 +312,53 @@ def main() -> None:
     parser.add_argument(
         "--registry-path",
         required=True,
-        help="Path to the canonical registry (contains <entity>/v<major>/ folders)",
+        help="Canonical catalogue root, indexed by declared name and major",
     )
     parser.add_argument("--output", help="Save the JSON report to a file")
 
-    args = parser.parse_args()
-    validator = ConformanceValidator(Path(args.registry_path))
+    add_source_arguments(parser, compare=True)
+    args = parser.parse_args(argv)
+    run_checked(lambda: _run(args, parser), args.output)
+
+
+def _run(args: argparse.Namespace, parser: argparse.ArgumentParser) -> None:
+    comparison = comparison_from_args(args) if args.base_ref or args.head_ref else None
+    loader = ManifestLoader(Path(args.base_path or "."), comparison.head_source, tuple(root for root in [comparison.head.root, comparison.head.registry_root] if root is not None)) if comparison else loader_from_args(args)
+    validator = ConformanceValidator(Path(args.registry_path), loader)
     reports: list[ValidationReport] = []
+    selected_entries = comparison.changed if comparison else []
 
     if args.manifest:
         manifest_path = Path(args.manifest)
-        if not manifest_path.exists():
-            print(f"Manifest not found: {manifest_path}", file=sys.stderr)
-            sys.exit(1)
-        reports.append(validator.validate_manifest(manifest_path))
+        if comparison:
+            selected = comparison.head_source.path(manifest_path)
+            selected_entries = [entry for entry in comparison.entries if any(
+                contract is not None and contract.path == selected for contract in (entry.old, entry.new)
+            )]
+            if len(selected_entries) != 1:
+                raise InputError(args.manifest, "selection", "manifest is missing or ambiguous in selected commits")
+            current = selected_entries[0].new
+            if current is not None:
+                reports.append(validator.validate_manifest(current.path))
+        else:
+            reports.append(validator.validate_manifest(manifest_path))
     elif args.all:
-        manifests = find_all_manifests(Path(args.base_path))
-        if not manifests:
-            print("No manifests found", file=sys.stderr)
-            sys.exit(1)
+        manifests = sorted(contract.path for contract in comparison.head.contracts.values()) if comparison else loader.find_all_manifests()
+        if not manifests and not (comparison and comparison.changed):
+            raise InputError(loader.source.label(loader.base_path), "discover", "no manifests found under selected catalogue roots")
         for manifest_path in manifests:
             reports.append(validator.validate_manifest(manifest_path))
     else:
-        parser.print_help()
-        sys.exit(1)
+        raise InputError("manifest selection", "selection", "provide a manifest path or --all")
 
+    if comparison:
+        for entry in selected_entries:
+            if entry.new is None:
+                assert entry.old is not None
+                removal = ValidationReport(manifest_path=str(entry.old.path))
+                removal.add_finding(Finding(rule="contract_removed", severity=Severity.ERROR,
+                    message=f"Removed {entry.branch.label}", path=str(entry.old.path)))
+                reports.append(removal)
     for report in reports:
         print_report(report)
 
@@ -360,7 +373,10 @@ def main() -> None:
     print(f"Total errors: {total_errors}")
 
     if args.output:
-        json_report = {
+        json_report: dict = {
+            "status": ("cannot_validate" if any(r.status == "cannot_validate" for r in reports)
+                       else "unsupported" if any(r.status == "unsupported" for r in reports)
+                       else "failed" if failed else "passed"),
             "summary": {
                 "total_manifests": len(reports),
                 "passed": passed,
@@ -370,6 +386,7 @@ def main() -> None:
             "reports": [
                 {
                     "manifest": r.manifest_path,
+                    "status": r.status,
                     "passed": r.passed,
                     "findings": [
                         {
@@ -385,6 +402,11 @@ def main() -> None:
                 for r in reports
             ],
         }
+        if comparison:
+            json_report["comparison"] = comparison.binding
+            json_report["contracts"] = [entry.to_dict() for entry in selected_entries if entry.status != "unchanged"]
+        elif snapshot_binding(loader):
+            json_report["snapshot"] = snapshot_binding(loader)
         with open(args.output, "w", encoding="utf-8") as f:
             json.dump(json_report, f, indent=2, ensure_ascii=False)
         print(f"\nJSON report saved to: {args.output}")

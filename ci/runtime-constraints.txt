@@ -1,0 +1,8 @@
+# Runtime versions for the release image and the offline GitLab kit.
+avro==1.12.2
+PyYAML==6.0.3
+pydantic==2.13.4
+pydantic-core==2.46.4
+annotated-types==0.7.0
+typing-extensions==4.15.0
+typing-inspection==0.4.2

@@ -21,15 +21,25 @@ Usage:
 
 import argparse
 import json
-import subprocess
 import sys
 from enum import Enum
 from pathlib import Path
+from typing import Any
 
-import yaml
 from pydantic import BaseModel
 
-from dpm.lib.common import get_file_at_ref
+from dpm.avro import AvroDocument, compare, loads
+from dpm.comparison import ChangeSet, Contract
+from dpm.lib.common import changed_files
+from dpm.lib.inputs import (
+    InputError,
+    UnsupportedInput,
+    parse_json,
+    run_checked,
+    schema_fields,
+)
+from dpm.selection import add_source_arguments, comparison_from_args
+from dpm.sources import LocalSource
 
 # Avro type promotion rules (reader can read writer's data)
 # https://avro.apache.org/docs/current/specification/#schema-resolution
@@ -77,6 +87,9 @@ class Change(BaseModel):
     field: str | None
     change_type: ChangeType
     description: str
+    major: int | None = None
+    kind: str | None = None
+    branch_id: dict | None = None
     
     model_config = {
         "use_enum_values": True,
@@ -84,28 +97,15 @@ class Change(BaseModel):
 
 
 def get_changed_files(base_ref: str, head_ref: str) -> list[str]:
-    """Get list of changed files in examples/."""
-    try:
-        result = subprocess.run(
-            ["git", "diff", "--name-only", base_ref, head_ref, "--", "examples/"],
-            capture_output=True,
-            text=True,
-            check=True,
-        )
-        files = [f for f in result.stdout.strip().split("\n") if f]
-        return files
-    except subprocess.CalledProcessError:
-        return []
+    """Get changed files, refusing invalid refs and Git failures."""
+    return changed_files(base_ref, head_ref)
 
 
-def load_avro_fields(avsc_content: str, recursive: bool = True) -> list[dict]:
+def load_avro_fields(avsc_content: str, recursive: bool = True, *, source: str = "Avro schema") -> list[dict]:
     """Extract fields from an Avro schema, including nested record types."""
-    try:
-        schema = json.loads(avsc_content)
-    except (json.JSONDecodeError, AttributeError):
-        return []
-
-    fields = schema.get("fields", [])
+    schema = parse_json(avsc_content, source)
+    fields = schema_fields(schema, source)
+    loads(avsc_content, source, supported=False)
     if not recursive:
         return fields
 
@@ -151,12 +151,9 @@ def _extract_nested_fields(field: dict, prefix: str) -> list[dict]:
 
 
 def get_manifest_dir_from_file(file_path: str) -> str | None:
-    """Determine the manifest directory from a changed file path."""
-    parts = Path(file_path).parts
-    # examples/<domain>/<entity>/ — three nesting levels
-    if len(parts) >= 3 and parts[0] == "examples":
-        return str(Path(*parts[:3]))
-    return None
+    """Legacy path helper; resource ownership requires the common catalogue."""
+    path = Path(file_path)
+    return str(path.parent) if path.name == "manifest.yaml" else None
 
 
 def is_avro_nullable(field: dict) -> bool:
@@ -404,6 +401,8 @@ def detect_breaking_changes(old_manifest: dict, new_manifest: dict) -> list[Chan
 
     old_fields = old_manifest.get("schema", {}).get("fields", [])
     new_fields = new_manifest.get("schema", {}).get("fields", [])
+    schema_fields({"type": "record", "fields": old_fields}, "old manifest#schema")
+    schema_fields({"type": "record", "fields": new_fields}, "new manifest#schema")
 
     changes.extend(detect_field_changes(old_fields, new_fields, manifest_name))
 
@@ -420,7 +419,86 @@ def detect_breaking_changes(old_manifest: dict, new_manifest: dict) -> list[Chan
     return changes
 
 
-def main():
+def contract_fields(contract: Contract) -> list[dict]:
+    resource = contract.resources.get("schema")
+    if resource:
+        return load_avro_fields(resource.text, source=contract.source.label(resource.path))
+    fields = contract.manifest.get("schema", {}).get("fields", [])
+    return schema_fields({"type": "record", "fields": fields}, contract.source.label(contract.path))
+
+
+def detect_changeset(comparison: ChangeSet) -> list[Change]:
+    """Apply existing comparison rules to already matched immutable resources."""
+    changes: list[Change] = []
+    for entry in comparison.changed:
+        name = entry.branch.product
+        before_count = len(changes)
+        if entry.new is None:
+            changes.append(Change(manifest=name, field=None, change_type=ChangeType.BREAKING,
+                                  description=f"Contract branch {entry.branch.major} was removed"))
+        elif entry.old is None:
+            contract_fields(entry.new)
+            print(f"New manifest: {entry.new.path} ({entry.branch.label})")
+            changes.append(Change(manifest=name, field=None, change_type=ChangeType.NON_BREAKING,
+                                  description=f"Contract branch {entry.branch.major} was added"))
+        else:
+            changes.extend(detect_field_changes(contract_fields(entry.old), contract_fields(entry.new), name))
+            old_schema = entry.old.resources.get("schema")
+            new_schema = entry.new.resources.get("schema")
+            if old_schema and new_schema:
+                changes.extend(detect_avro_metadata_changes(
+                    parse_json(old_schema.text, entry.old.source.label(old_schema.path)),
+                    parse_json(new_schema.text, entry.new.source.label(new_schema.path)), name,
+                ))
+            if len(changes) == before_count:
+                changes.append(Change(manifest=name, field=None, change_type=ChangeType.PATCH,
+                                      description=f"Contract {entry.status}; changed resources: {', '.join(entry.resource_changes) or 'manifest/path'}"))
+        for change in changes[before_count:]:
+            change.major = entry.branch.major
+            change.kind = entry.branch.kind
+            change.branch_id = entry.branch.to_dict()
+    return changes
+
+
+def contract_document(contract: Contract) -> AvroDocument:
+    schema = contract.manifest.get("schema", {})
+    if schema.get("format", "avro") != "avro":
+        raise UnsupportedInput(contract.source.label(contract.path), "avro_profile", "native compatibility currently supports Avro only")
+    resource = contract.resources.get("schema")
+    if resource:
+        return loads(resource.text, contract.source.label(resource.path), supported=False)
+    if schema.get("type") != "record" or not schema.get("name"):
+        raise UnsupportedInput(contract.source.label(contract.path), "avro_profile", "manifest-style inline fields have no native Avro identity; use schema.file with a complete Avro record")
+    return loads(json.dumps(schema), contract.source.label(contract.path), supported=False)
+
+
+def comparison_result(old: AvroDocument | None, new: AvroDocument | None, name: str) -> dict:
+    result: dict[str, Any]
+    problems = [problem for doc in (old, new) if doc for problem in doc.profile_problems]
+    if problems:
+        result = {"status": "unsupported", "messages": problems,
+                  "backward": {"writer": old.source if old else None, "reader": new.source if new else None, "status": "unsupported"},
+                  "forward": {"writer": new.source if new else None, "reader": old.source if old else None, "status": "unsupported"}}
+    elif old is not None and new is not None:
+        result = compare(old, new)
+    else:
+        result = {"status": "not_applicable", "reason": "no paired release; lifecycle policy is not evaluated"}
+    result["manifest"] = name
+    metadata = []
+    if old and new:
+        before = {field["name"]: field for field in old.fields}
+        after = {field["name"]: field for field in new.fields}
+        for field in sorted(before.keys() & after.keys()):
+            for attribute in ("default", "doc", "type"):
+                if (attribute in before[field], before[field].get(attribute)) != (attribute in after[field], after[field].get(attribute)):
+                    metadata.append({"field": field, "attribute": attribute,
+                        "old_present": attribute in before[field], "old": before[field].get(attribute),
+                        "new_present": attribute in after[field], "new": after[field].get(attribute)})
+    result["metadata_changes"] = metadata
+    return result
+
+
+def main(argv=None):
     parser = argparse.ArgumentParser(description="Detect breaking changes in manifests")
     parser.add_argument("--base-ref", help="Base git ref (e.g., origin/main)")
     parser.add_argument("--head-ref", default="HEAD", help="Head git ref")
@@ -428,35 +506,40 @@ def main():
     parser.add_argument("--new", help="Path to new manifest file")
     parser.add_argument("--output", help="Output file for JSON report")
     
-    args = parser.parse_args()
+    add_source_arguments(parser, compare=True)
+    args = parser.parse_args(argv)
+    run_checked(lambda: _run(args, parser), args.output)
+
+
+def _run(args, parser):
     
     all_changes = []
+    comparison = None
+    avro_results = []
+    direct = args.old is not None or args.new is not None
+    if direct and (not (args.old and args.new) or any((args.base_ref, args.head_ref, args.ref, args.base_path, args.registry_path))):
+        raise InputError("--old/--new", "selection", "direct-file mode needs both files and cannot be mixed with Git refs or catalogue selectors")
     
-    if args.old and args.new:
+    if direct:
         # Compare two specific files
-        old_path = Path(args.old)
-        new_path = Path(args.new)
+        local = LocalSource(args.repo_path)
+        old_path = local.path(args.old)
+        new_path = local.path(args.new)
         
         # Determine file type by extension
         if old_path.suffix == ".avsc" and new_path.suffix == ".avsc":
             # Direct comparison of Avro schemas
-            old_avsc_content = old_path.read_text()
-            new_avsc_content = new_path.read_text()
+            old_avsc_content = local.text(old_path)
+            new_avsc_content = local.text(new_path)
+            avro_results.append(comparison_result(loads(old_avsc_content, str(old_path), supported=False),
+                loads(new_avsc_content, str(new_path), supported=False), new_path.stem))
 
-            old_fields = load_avro_fields(old_avsc_content)
-            new_fields = load_avro_fields(new_avsc_content)
+            old_fields = load_avro_fields(old_avsc_content, source=str(old_path))
+            new_fields = load_avro_fields(new_avsc_content, source=str(new_path))
 
-            # Extract manifest name and full schemas for metadata checks
-            try:
-                old_schema_dict = json.loads(old_avsc_content)
-            except json.JSONDecodeError:
-                old_schema_dict = {}
-            try:
-                new_schema_dict = json.loads(new_avsc_content)
-                manifest_name = new_schema_dict.get("name", new_path.stem)
-            except json.JSONDecodeError:
-                new_schema_dict = {}
-                manifest_name = new_path.stem
+            old_schema_dict = parse_json(old_avsc_content, old_path)
+            new_schema_dict = parse_json(new_avsc_content, new_path)
+            manifest_name = new_schema_dict.get("name", new_path.stem)
 
             changes = detect_field_changes(old_fields, new_fields, manifest_name)
             all_changes.extend(changes)
@@ -467,92 +550,88 @@ def main():
             )
         else:
             # Comparison of manifest.yaml files
-            with open(args.old, encoding="utf-8") as f:
-                old_manifest = yaml.safe_load(f)
-            with open(args.new, encoding="utf-8") as f:
-                new_manifest = yaml.safe_load(f)
-            
-            changes = detect_breaking_changes(old_manifest, new_manifest)
-            all_changes.extend(changes)
-    
-    elif args.base_ref:
-        # Compare git refs
-        changed_files = get_changed_files(args.base_ref, args.head_ref)
-
-        # Collect unique manifest directories
-        manifest_dirs: set[str] = set()
-        for file_path in changed_files:
-            manifest_dir = get_manifest_dir_from_file(file_path)
-            if manifest_dir:
-                manifest_dirs.add(manifest_dir)
-
-        for manifest_dir in manifest_dirs:
-            manifest_yaml = f"{manifest_dir}/manifest.yaml"
-            schema_avsc = f"{manifest_dir}/schema.avsc"
-
-            # Load manifest.yaml (current and base)
-            old_yaml_content = get_file_at_ref(manifest_yaml, args.base_ref)
-            if old_yaml_content is None:
-                print(f"📋 New manifest: {manifest_dir}")
-                continue
-
-            new_yaml_path = Path(manifest_yaml)
-            if not new_yaml_path.exists():
-                continue
-            new_yaml_content = new_yaml_path.read_text()
-
-            old_manifest = yaml.safe_load(old_yaml_content)
-            new_manifest = yaml.safe_load(new_yaml_content)
-
-            # If the manifest uses schema.file, load the Avro schema
-            schema_file = old_manifest.get("schema", {}).get("file")
-            if schema_file:
-                old_avsc = get_file_at_ref(schema_avsc, args.base_ref)
-                new_avsc_path = Path(schema_avsc)
-                new_avsc = new_avsc_path.read_text() if new_avsc_path.exists() else None
-
-                if old_avsc and new_avsc:
-                    old_fields = load_avro_fields(old_avsc)
-                    new_fields = load_avro_fields(new_avsc)
-                    manifest_name = new_manifest.get("metadata", {}).get("name", "unknown")
-                    changes = detect_field_changes(old_fields, new_fields, manifest_name)
-                    all_changes.extend(changes)
-
-                    # Detect namespace/name/aliases changes in Avro schema
-                    try:
-                        old_schema_dict = json.loads(old_avsc)
-                    except json.JSONDecodeError:
-                        old_schema_dict = {}
-                    try:
-                        new_schema_dict = json.loads(new_avsc)
-                    except json.JSONDecodeError:
-                        new_schema_dict = {}
-                    all_changes.extend(
-                        detect_avro_metadata_changes(old_schema_dict, new_schema_dict, manifest_name)
-                    )
-
-                    # Also check manifest.yaml (versions, metadata)
-                    if old_manifest != new_manifest:
-                        meta_changes = detect_breaking_changes(old_manifest, new_manifest)
-                        all_changes.extend(meta_changes)
+            old_manifest = local.manifest(old_path)
+            new_manifest = local.manifest(new_path)
+            external_schemas = []
+            documents = []
+            for manifest, path in ((old_manifest, old_path), (new_manifest, new_path)):
+                if manifest.get("schema", {}).get("format", "avro") != "avro":
+                    raise UnsupportedInput(path, "avro_profile", "native compatibility currently supports Avro only")
+                schema_file = manifest.get("schema", {}).get("file")
+                if schema_file:
+                    schema_path = local.resource(path, schema_file)
+                    content = local.text(schema_path)
+                    documents.append(loads(content, str(schema_path), supported=False))
+                    external_schemas.append((
+                        load_avro_fields(content, source=str(schema_path)),
+                        parse_json(content, schema_path),
+                    ))
+            if len(external_schemas) == 1:
+                raise UnsupportedInput(new_path, "compare", "comparison between inline and referenced schemas is not supported yet")
+            if external_schemas:
+                avro_results.append(comparison_result(documents[0], documents[1], new_manifest.get("metadata", {}).get("name", "unknown")))
+                (old_fields, old_schema), (new_fields, new_schema) = external_schemas
+                manifest_name = new_manifest.get("metadata", {}).get("name", "unknown")
+                all_changes.extend(detect_field_changes(old_fields, new_fields, manifest_name))
+                all_changes.extend(detect_avro_metadata_changes(old_schema, new_schema, manifest_name))
+                if old_manifest != new_manifest:
+                    all_changes.extend(detect_breaking_changes(old_manifest, new_manifest))
             else:
-                # Inline fields — legacy logic
-                changes = detect_breaking_changes(old_manifest, new_manifest)
-                all_changes.extend(changes)
+                native_inline = []
+                for manifest, path in ((old_manifest, old_path), (new_manifest, new_path)):
+                    schema = manifest.get("schema", {})
+                    if schema.get("type") != "record" or not schema.get("name"):
+                        raise UnsupportedInput(path, "avro_profile", "manifest-style inline fields are not native Avro; use schema.file")
+                    native_inline.append(loads(json.dumps(schema), str(path), supported=False))
+                avro_results.append(comparison_result(native_inline[0], native_inline[1], new_manifest.get("metadata", {}).get("name", "unknown")))
+                all_changes.extend(detect_breaking_changes(old_manifest, new_manifest))
+
+    elif args.base_ref or args.head_ref or not (args.old or args.new):
+        comparison = comparison_from_args(args)
+        for entry in comparison.changed:
+            old_doc = contract_document(entry.old) if entry.old else None
+            new_doc = contract_document(entry.new) if entry.new else None
+            result = comparison_result(old_doc, new_doc, entry.branch.product)
+            result["branch_id"] = entry.branch.to_dict()
+            avro_results.append(result)
+        all_changes = detect_changeset(comparison)
     
     else:
         parser.print_help()
         sys.exit(1)
     
     # Output results
+    for result in avro_results:
+        if result.get("backward", {}).get("status") == "incompatible":
+            identity = result.get("branch_id")
+            all_changes.append(Change(manifest=result["manifest"], field=None, change_type=ChangeType.BREAKING,
+                description="Native Avro backward incompatibility: new reader cannot read old writer",
+                branch_id=identity, major=identity["major"] if identity else None, kind=identity["kind"] if identity else None))
+        for change in result.get("metadata_changes", []):
+            if change["attribute"] == "default":
+                identity = result.get("branch_id")
+                all_changes.append(Change(manifest=result["manifest"], field=change["field"], change_type=ChangeType.PATCH,
+                    description="Avro default changed; business meaning is not evaluated by schema compatibility",
+                    branch_id=identity, major=identity["major"] if identity else None, kind=identity["kind"] if identity else None))
     has_breaking = any(c.change_type == ChangeType.BREAKING for c in all_changes)
+    unsupported = any(r["status"] == "unsupported" for r in avro_results)
+    native_incompatible = any(r["status"] == "incompatible" for r in avro_results)
     
     report = {
+        "status": "unsupported" if unsupported else "failed" if has_breaking or native_incompatible else "passed",
+        "native_incompatible": native_incompatible,
+        "avro_compatibility": avro_results,
+        "change_classification": "DPM classification; native pairs are reported separately; no release authorization",
         "has_breaking_changes": has_breaking,
         "total_changes": len(all_changes),
         "changes": [c.model_dump() for c in all_changes],
     }
     
+    if comparison is not None:
+        report["comparison"] = comparison.binding
+        report["contracts"] = [entry.to_dict() for entry in comparison.changed]
+        report["affected_conformers"] = comparison.affected_conformers()
+
     if args.output:
         with open(args.output, "w", encoding="utf-8") as f:
             json.dump(report, f, indent=2)
@@ -586,8 +665,14 @@ def main():
         print("\n✅ No changes detected")
     
     # Exit with error if breaking changes found
+    if unsupported:
+        print("Unsupported Avro profile; compatibility was not established", file=sys.stderr)
+        sys.exit(1)
     if has_breaking:
         print("\n⚠️  Breaking changes require MAJOR version bump!")
+        sys.exit(1)
+    if native_incompatible:
+        print("Native Avro reader/writer pair failed; version and risk policy are evaluated separately", file=sys.stderr)
         sys.exit(1)
     
     sys.exit(0)
