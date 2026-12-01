@@ -6,28 +6,24 @@ from __future__ import annotations
 import argparse
 import json
 import os
-import subprocess
 import sys
 import urllib.error
 import urllib.parse
 import urllib.request
 from pathlib import Path
 
-from dpm.codeowners.codeowners import find_unsatisfied_scopes
+from dpm.codeowners.codeowners import collect_required_scopes, scope_is_satisfied
+from dpm.lib.inputs import InputError
+from dpm.sources import _git
 
-REPO_ROOT = Path(__file__).resolve().parent.parent
 
-
-def get_changed_files(base_ref: str, head_ref: str) -> list[str]:
-    """Return files changed between base and head."""
-    result = subprocess.run(
-        ["git", "diff", "--name-only", f"{base_ref}...{head_ref}"],
-        capture_output=True,
-        text=True,
-        check=True,
-        cwd=REPO_ROOT,
+def get_changed_files(base_ref: str, head_ref: str, repo_root: Path = Path(".")) -> list[str]:
+    """Return repository-relative paths changed since the merge base."""
+    paths = _git(
+        repo_root, "diff", "--name-only", "--no-relative", "-z",
+        "--end-of-options", f"{base_ref}...{head_ref}", "--",
     )
-    return [line.strip() for line in result.stdout.splitlines() if line.strip()]
+    return [os.fsdecode(path) for path in paths.split(b"\0") if path]
 
 
 def _api_request(url: str, token: str) -> dict:
@@ -159,19 +155,23 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--repo-root",
         type=Path,
-        default=REPO_ROOT,
-        help="Repository root path",
+        default=Path("."),
+        help="Git checkout to check (default: the checkout containing the current directory)",
     )
     args = parser.parse_args(argv)
 
-    changed_files = get_changed_files(args.base_ref, args.head_ref)
+    try:
+        top = _git(args.repo_root, "rev-parse", "--show-toplevel")
+        repo_root = Path(os.fsdecode(top.removesuffix(b"\n")))
+        changed_files = get_changed_files(args.base_ref, args.head_ref, repo_root)
+    except InputError as error:
+        print(f"Cannot check CODEOWNERS approvals: {error}", file=sys.stderr)
+        return 1
     if not changed_files:
         print("No changed files — CODEOWNERS approval check skipped.")
         return 0
 
-    from dpm.codeowners.codeowners import collect_required_scopes
-
-    scopes = collect_required_scopes(changed_files, args.repo_root)
+    scopes = collect_required_scopes(changed_files, repo_root)
     if not scopes:
         print("No CODEOWNERS scopes matched changed files — check skipped.")
         return 0
@@ -197,20 +197,20 @@ def main(argv: list[str] | None = None) -> int:
             all_handles, approved, args.api_url, args.token
         )
 
-    unsatisfied = find_unsatisfied_scopes(
-        changed_files, args.repo_root, approved, group_members
-    )
+    unsatisfied = [
+        scope for scope in scopes.values() if not scope_is_satisfied(scope, approved, group_members)
+    ]
     if not unsatisfied:
         print("CODEOWNERS approval check passed.")
         for scope in scopes.values():
-            rel = scope.path.relative_to(args.repo_root)
+            rel = scope.path.relative_to(repo_root)
             print(f"  OK {rel}: {', '.join(f'@{h}' for h in sorted(scope.handles))}")
         return 0
 
     print("CODEOWNERS approval check FAILED.", file=sys.stderr)
     print(f"Approved users: {', '.join(sorted(approved)) or '(none)'}", file=sys.stderr)
     for scope in unsatisfied:
-        rel = scope.path.relative_to(args.repo_root)
+        rel = scope.path.relative_to(repo_root)
         handles = ", ".join(f"@{h}" for h in sorted(scope.handles))
         print(
             f"  MISSING approval for {rel} (need one of: {handles})",

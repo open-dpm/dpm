@@ -1,10 +1,16 @@
-"""Tests for GitLab MR approval checking (with mocked HTTP)."""
+"""Test MR approval checks with local Git histories and mocked GitLab responses."""
 
 from __future__ import annotations
 
 import json
+import os
+import subprocess
+import sys
 import urllib.error
+from pathlib import Path
 from unittest.mock import MagicMock
+
+import pytest
 
 from dpm.codeowners import check_mr_approvals as mod
 
@@ -77,25 +83,62 @@ def test_build_group_member_index_skips_direct_approvers(mocker):
     assert urlopen.call_count == 1
 
 
-def test_main_no_changed_files(repo_root, mocker):
-    mocker.patch.object(mod, "get_changed_files", return_value=[])
-    rc = mod.main(["--approved-users", "x", "--repo-root", str(repo_root)])
-    assert rc == 0
+@pytest.fixture
+def orders_checkout(git_repo):
+    root, git = git_repo
+    orders = root / "café orders"
+    orders.mkdir()
+    (orders / "CODEOWNERS").write_text("* @orders-team\n", encoding="utf-8")
+    git("add", ".")
+    git("commit", "-m", "Set review ownership")
+    (orders / "manifest.yaml").write_text("name: orders\n", encoding="utf-8")
+    git("add", ".")
+    git("commit", "-m", "Add an orders manifest")
+    return root, git
 
 
-def test_main_dry_run_pass(repo_root, mocker):
-    mocker.patch.object(
-        mod, "get_changed_files", return_value=["examples/orders/orders/sla.yml"]
+@pytest.mark.parametrize(("approver", "expected"), [("orders-team", 0), ("other-team", 1)])
+def test_cli_checks_caller_checkout_from_subdirectory(orders_checkout, approver, expected):
+    root, _ = orders_checkout
+    source_path = Path(mod.__file__).resolve().parents[2]
+    result = subprocess.run(
+        [sys.executable, "-m", mod.__name__, "--base-ref", "HEAD^", "--approved-users", approver],
+        cwd=root / "café orders", capture_output=True, text=True,
+        env={**os.environ, "PYTHONPATH": str(source_path)},
     )
-    rc = mod.main(
-        ["--approved-users", "orders-platform", "--repo-root", str(repo_root)]
-    )
-    assert rc == 0
+    assert result.returncode == expected
+    output = result.stdout if expected == 0 else result.stderr
+    assert "café orders/CODEOWNERS" in output
+    assert "@orders-team" in output
 
 
-def test_main_dry_run_missing_approval(repo_root, mocker):
-    mocker.patch.object(
-        mod, "get_changed_files", return_value=["examples/orders/orders/sla.yml"]
-    )
-    rc = mod.main(["--approved-users", "", "--repo-root", str(repo_root)])
+def test_explicit_checkout_selects_both_history_and_scopes(
+    orders_checkout, tmp_path_factory, monkeypatch, capsys,
+):
+    root, git = orders_checkout
+    other = tmp_path_factory.mktemp("other")
+    git("-C", str(other), "init")
+    monkeypatch.chdir(other)
+    monkeypatch.setenv("GIT_DIR", str(other / ".git"))
+    rc = mod.main(["--repo-root", str(root), "--base-ref", "HEAD^", "--approved-users", ""])
     assert rc == 1
+    assert "MISSING approval for café orders/CODEOWNERS" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize(("base", "message"), [
+    ("HEAD", "No changed files"),
+    ("HEAD^", "No CODEOWNERS scopes matched changed files"),
+])
+def test_cli_skips_empty_diff_or_unowned_path(git_repo, base, message, capsys):
+    root, git = git_repo
+    (root / "existing.yaml").write_text("updated\n", encoding="utf-8")
+    git("add", ".")
+    git("commit", "-m", "Update an unowned file")
+    assert mod.main(["--base-ref", base, "--approved-users", ""]) == 0
+    assert message in capsys.readouterr().out
+
+
+def test_unavailable_checkout_reports_git_error(tmp_path, monkeypatch, capsys):
+    monkeypatch.chdir(tmp_path)
+    assert mod.main(["--approved-users", ""]) == 1
+    assert "Cannot check CODEOWNERS approvals" in capsys.readouterr().err
