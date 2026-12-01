@@ -1,14 +1,10 @@
 # Data steward guide
 
-Goal: set up a GitLab repository for a business domain (for example "warehouse"), keep the
-manifests in separate directories, and connect our checks (CI/CD) from `data/dpm`. Follow the
-steps below for the starter files and limited CI validation. Full release enforcement
-requires a separately configured protected gate; this include alone does not provide it.
+Set up a GitLab repository for a business domain such as `warehouse`. The domain team maintains the contract files. The platform team connects the repository to the protected merge gate and publisher described in [Step 3](#step-3-connect-our-checks-cicd).
 
 Replace `gitlab.example.com` with your GitLab host and the `data` group with your own.
 
-> You work alongside the domain's developers. The wiring below is simple and on you; the
-> manifest content (schema, semantics, SLA) is filled in together with the domain team.
+Work with the domain developers to agree on the schema, semantics and SLA before opening the first merge request.
 
 ---
 
@@ -43,7 +39,7 @@ paste it, and save under the right name (drop the `-template` suffix):
 | `runbook-template.md` | `manifests/inventory/runbook.md` |
 
 Fill the placeholders and owner/contact details in all six files. For semantics
-time references, use a real schema field such as `created_at`. If keeping the
+time references, use a declared Avro `timestamp-millis` field such as `created_at`, or the explicit string `"none"`. If keeping the
 example `customer_email` field, set `metadata.pii: true`; otherwise remove the
 example and set PII according to the actual fields. The schema template uses the
 [supported Avro profile](avro.md); enums and UUID validation are outside it.

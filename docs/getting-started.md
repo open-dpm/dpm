@@ -29,7 +29,7 @@ six files from `templates/` into it:
 | `runbook-template.md` | `runbook.md` |
 
 Replace the placeholders, set `manifest_version` and fill the owner/contact details.
-Use a schema field such as `created_at` for the semantics time references.
+For time references, use a declared Avro `long` with `logicalType: timestamp-millis`, such as `created_at`, or the explicit string `"none"`.
 If you keep the example `customer_email` field, set `metadata.pii: true`; otherwise
 remove it and declare PII according to your actual fields. The starter uses the
 [supported Avro profile](avro.md), without enums or UUID validation.
@@ -41,10 +41,7 @@ dpm validate manifests/inventory/manifest.yaml
 dpm governance manifests/inventory/manifest.yaml
 ```
 
-These checks validate local declarations. They do not establish that a version
-change is compatible or authorize publication. The existing client GitLab include
-provides limited validation, not the full protected release gate; see
-[the steward guide](steward-guide.md#step-3-connect-our-checks-cicd).
+These commands check the files in your working directory. For a protected GitLab project, the platform team configures the merge gate and the publisher. The merge request shows the compatibility and version decision. After an accepted merge, the publisher records the exact contract version in Git. See the [GitLab integration guide](ci-gitlab.md).
 
 ## Conform to a canonical model (EDM)
 

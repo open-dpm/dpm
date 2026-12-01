@@ -1,14 +1,13 @@
 # GitHub Actions
 
-GitHub Actions is used for the public repository [open-dpm/dpm](https://github.com/open-dpm/dpm): PR checks, Community Profile, Dependabot.
+The public DPM repository runs Ruff, Mypy and the test suite on pull requests and on pushes to `main`. The test matrix covers Python 3.11, 3.12, 3.13 and 3.14. See the [CI workflow](../.github/workflows/ci.yml).
 
-Workflow: [`.github/workflows/ci.yml`](../.github/workflows/ci.yml)
+Publishing a stable GitHub Release triggers CI again. After it passes, the [image workflow](../.github/workflows/release-image.yml) checks the tag against the package version and source commit, publishes the versioned image to GHCR, and updates `latest` for the current release.
 
 The distribution job checks Python 3.11 and 3.14 (latest available patch). It builds
 with the minimum declared backend, then builds an isolated sdist and a wheel from
 that sdist. The wheels must have matching DPM payloads and dependency/entry-point
-metadata, the SPDX license expression and `py.typed`; sdist license metadata is
-checked too. A clean runtime environment imports every DPM module and runs CLI
+metadata, the SPDX license expression and `py.typed`. The check also verifies the sdist license metadata and compares the paths and contents of its packaged files across the two builds. A clean runtime environment imports every DPM module and runs CLI
 smokes outside the checkout, without dev or build dependencies.
 The runtime includes the pinned Avro engine. Installed probes perform binary
 reader/writer decoding with a new default and refuse invalid defaults and unknown
@@ -36,9 +35,11 @@ the installed module origin. All builds/installations and the script's pip cache
 use temporary directories; the source tree and the caller's environment are left
 unchanged. Constraints use simple exact pins; markers, extras and URLs are rejected.
 
-For your manifests repository:
+## Validate files in your own GitHub repository
+
+After checking out your contract repository, add these job steps to install the released CLI and validate the `manifests/` directory. This example checks the manifest files. Protected contract publication is available through the [self-managed GitLab integration](ci-gitlab.md).
 
 ```yaml
-- run: pip install "dpm @ git+https://github.com/open-dpm/dpm.git@main"
-- run: dpm validate --all
+- run: pip install "dpm @ git+https://github.com/open-dpm/dpm.git@v0.3.0"
+- run: dpm validate --all --base-path manifests
 ```

@@ -171,8 +171,7 @@ pytest
 
 ## What is in a manifest?
 
-The bundled examples use `examples/{namespace}/{entity}/`. Your catalogue can use
-other directory layouts and resource filenames, for example:
+The bundled order contract is in `examples/orders/orders/`. A catalogue can use other directory layouts and resource filenames.
 
 ```text
 examples/orders/orders/
@@ -180,10 +179,10 @@ examples/orders/orders/
 ├── schema.avsc            # Avro schema
 ├── semantics.yml          # Business meaning, AI/RAG hints
 ├── sla.yml                # Freshness, availability, retention
-├── physical_layout.yml    # Storage layout
-├── runbook.md             # Operations guide
 └── CODEOWNERS             # Review ownership
 ```
+
+The [starter bundle](docs/getting-started.md#create-new-data-product) also includes a physical layout and an operations runbook.
 
 ## CLI
 
