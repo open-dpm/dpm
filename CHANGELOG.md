@@ -10,7 +10,7 @@ All notable changes to this project are documented in this file.
 
 - `dpm check-release` checks a proposed change against the last published contract in its major version. It evaluates Avro compatibility, declared measurement semantics, SLA changes, canonical requirements and registered consumer versions.
 - Providers can publish a separate major alongside its supported predecessor. Consumers can migrate individually to an exact published version. A trusted publisher in the local GitLab integration records the accepted contract in Git after merge.
-- The orders demo runs two Avro consumers against four independent change scenarios. Two narrated GitLab recordings show a compatible field addition and a proposed change from rubles to kopecks. [Watch the demos](https://github.com/open-dpm/dpm/releases/tag/v0.3.0).
+- The orders demo runs two Avro consumers against four independent change scenarios. Two narrated GitLab recordings show a compatible field addition and a proposed change from rubles to kopecks. [Adding a delivery note (MP4, 2:42)](https://github.com/open-dpm/dpm/releases/download/v0.3.0/orders-mr-desktop.mp4) · [Rubles and kopecks (MP4, 2:01)](https://github.com/open-dpm/dpm/releases/download/v0.3.0/orders-rubles-kopecks.mp4).
 
 ### Fixed
 
