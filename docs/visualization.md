@@ -14,24 +14,27 @@ projection of the source of truth, never a second copy you edit.
 
 ```bash
 # Mermaid (default) — paste into any Markdown that renders Mermaid (GitLab, GitHub)
-dpm graph --base-path . --registry-path examples/canonical
+dpm graph --base-path examples --registry-path examples/canonical
 
 # JSON — a machine-readable model for a custom viewer
-dpm graph --base-path . --registry-path examples/canonical --format json
+dpm graph --base-path examples --registry-path examples/canonical --format json
 
 # Write to a file
-dpm graph --base-path . --registry-path examples/canonical --output graph.mmd
+dpm graph --base-path examples --registry-path examples/canonical --output graph.mmd
 ```
 
-- `--base-path` — where to scan for product manifests (looks under `examples/`
-  if present, otherwise directly under the path). Canonical entity manifests
+- `--base-path` — the catalogue to scan directly, at any depth (default `.`).
+  There is no automatic `examples/` fallback. Canonical entity manifests
   found here are **not** drawn as products.
-- `--registry-path` — the canonical registry (`<entity>/v<major>/`). Optional:
+- `--registry-path` — the canonical registry, indexed by declared name and major,
+  with no required directory layout. Optional:
   without it, entities are inferred from what products reference and every
   entity node is shown as *unresolved*. With it, entity nodes carry their
   status and mandatory-attribute count, and entities with no conformer yet are
   still shown.
 - `--format` — `mermaid` (default) or `json`.
+- `--ref` — pin one Git commit; manifests and resources come from that commit,
+  regardless of the working copy. JSON includes the resolved snapshot selection.
 
 ## What the nodes mean
 
@@ -52,7 +55,7 @@ Edges are labelled with the attribute rename (`canonical→physical`), or
 The bundled examples model a small online store — `customers`, `loyalty`,
 `orders`, `catalog`, `payments`, `partners` and `marketing` domains, several of
 which publish the *same* canonical entity. Running
-`dpm graph --registry-path examples/canonical` produces:
+`dpm graph --base-path examples --registry-path examples/canonical` produces:
 
 ```mermaid
 graph LR

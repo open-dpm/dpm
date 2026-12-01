@@ -7,6 +7,8 @@ from pathlib import Path
 import pytest
 import yaml
 
+from dpm.lib.inputs import InputError
+
 # Add the parent directory to the path for imports
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
@@ -53,7 +55,6 @@ def valid_manifest_dir(tmp_path, valid_avro_schema):
         },
         "schema": {"file": "./schema.avsc", "format": "avro"},
         "semantics": {"file": "./semantics.yml"},
-        "quality_rules": {"file": "./quality_rules.yml"},
         "sla": {"file": "./sla.yml"},
         "lineage": {"upstream": [], "downstream": []},
         "changelog": [
@@ -72,10 +73,6 @@ def valid_manifest_dir(tmp_path, valid_avro_schema):
     with open(schema_path, "w") as f:
         json.dump(valid_avro_schema, f)
 
-    rules_path = tmp_path / "quality_rules.yml"
-    with open(rules_path, "w") as f:
-        yaml.dump({"version": "1.0", "rules": []}, f)
-
     semantics_path = tmp_path / "semantics.yml"
     with open(semantics_path, "w") as f:
         yaml.dump(
@@ -91,14 +88,14 @@ def valid_manifest_dir(tmp_path, valid_avro_schema):
                 ],
                 "interpretation": {
                     "grain": "one record per test entity",
-                    "time_basis": "created_at",
+                    "time_basis": "none",
                     "known_limitations": [],
                     "do": ["Use for tests"],
                     "dont": ["Do not use as a business metric"],
                 },
                 "typical_questions": ["How many test records were created?"],
                 "ai_hints": {
-                    "default_time_field": "created_at",
+                    "default_time_field": "none",
                     "default_grain": "day",
                     "recommended_visualizations": ["table"],
                     "safe_aggregation_notes": ["Count records by id"],
@@ -203,8 +200,8 @@ class TestValidateRequiredFields:
     def test_empty_manifest(self, tmp_path):
         file_path = tmp_path / "empty.yaml"
         file_path.write_text("---\n")
-        errors = validate_required_fields(file_path)
-        assert "Manifest is empty" in errors
+        with pytest.raises(InputError, match="shape"):
+            validate_required_fields(file_path)
 
     def test_missing_schema_file_reference(self, valid_manifest_dir):
         """A reference to a missing .avsc file."""
@@ -213,8 +210,8 @@ class TestValidateRequiredFields:
         file_path = tmp_path / "bad_ref.yaml"
         with open(file_path, "w") as f:
             yaml.dump(manifest, f)
-        errors = validate_required_fields(file_path)
-        assert any("not found" in e for e in errors)
+        with pytest.raises(InputError, match="read"):
+            validate_required_fields(file_path)
 
     def test_invalid_avsc_json(self, valid_manifest_dir):
         """Invalid JSON in an .avsc file."""
@@ -223,8 +220,8 @@ class TestValidateRequiredFields:
         file_path = tmp_path / "manifest.yaml"
         with open(file_path, "w") as f:
             yaml.dump(manifest, f)
-        errors = validate_required_fields(file_path)
-        assert any("Invalid JSON" in e for e in errors)
+        with pytest.raises(InputError, match="parse_json"):
+            validate_required_fields(file_path)
 
     def test_avsc_missing_type(self, valid_manifest_dir):
         """An Avro schema without a type field."""
@@ -266,16 +263,6 @@ class TestValidateRequiredFields:
         errors = validate_required_fields(file_path)
         assert any("Invalid status" in e for e in errors)
 
-    def test_missing_quality_rules_file(self, valid_manifest_dir):
-        """A quality_rules.yml reference is required."""
-        tmp_path, _, manifest = valid_manifest_dir
-        del manifest["quality_rules"]["file"]
-        file_path = tmp_path / "no_rules_ref.yaml"
-        with open(file_path, "w") as f:
-            yaml.dump(manifest, f)
-        errors = validate_required_fields(file_path)
-        assert any("quality_rules" in e for e in errors)
-
     def test_missing_semantics_file(self, valid_manifest_dir):
         """A semantics.yml reference is required."""
         tmp_path, _, manifest = valid_manifest_dir
@@ -290,8 +277,8 @@ class TestValidateRequiredFields:
         """Invalid YAML in semantics.yml is an error."""
         tmp_path, manifest_path, _ = valid_manifest_dir
         (tmp_path / "semantics.yml").write_text("business_terms:\n  - name: test\n bad\n")
-        errors = validate_required_fields(manifest_path)
-        assert any("Invalid YAML in semantics file" in e for e in errors)
+        with pytest.raises(InputError, match="parse_yaml"):
+            validate_required_fields(manifest_path)
 
     def test_unknown_semantics_metrics_section(self, valid_manifest_dir):
         """'metrics' is rejected as an unknown semantics.yml section."""
@@ -440,9 +427,8 @@ class TestValidateManifest:
         """Invalid YAML returns a syntax error immediately."""
         file_path = tmp_path / "broken.yaml"
         file_path.write_text("{{invalid yaml}}")
-        errors = validate_manifest(file_path)
-        assert len(errors) > 0
-        assert "YAML syntax error" in errors[0]
+        with pytest.raises(InputError, match="parse_yaml"):
+            validate_manifest(file_path)
 
 
 # ═══════════════════════════════════════════════════════════════════════════
@@ -495,7 +481,7 @@ def _write_entity(directory: Path, manifest_version: str) -> Path:
 
 class TestCanonicalEntity:
     def test_entity_does_not_require_product_sections(self, tmp_path):
-        """A canonical entity needs no semantics/quality_rules/sla/lineage."""
+        """A canonical entity needs no semantics/sla/lineage."""
         path = _write_entity(tmp_path / "v1", "1.0.0")
         errors = validate_required_fields(path)
         assert errors == []
@@ -517,3 +503,16 @@ class TestCanonicalEntity:
         path.write_text(yaml.dump(manifest), encoding="utf-8")
         errors = validate_required_fields(path)
         assert any("Invalid kind" in e for e in errors)
+
+
+@pytest.mark.parametrize("kind", ["data_product", "canonical_entity"])
+@pytest.mark.parametrize("value", [None, {}, [], {"file": "./removed.yml"}])
+def test_removed_manifest_field_is_an_error(valid_manifest_dir, kind, value):
+    _, path, manifest = valid_manifest_dir
+    manifest["kind"] = kind
+    manifest["quality_rules"] = value
+    path.write_text(yaml.safe_dump(manifest), encoding="utf-8")
+    errors = validate_required_fields(path)
+    assert len(errors) == 1
+    assert "quality_rules_removed" in errors[0]
+    assert "remove the quality_rules section" in errors[0]

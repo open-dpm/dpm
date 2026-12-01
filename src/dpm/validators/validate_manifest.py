@@ -7,7 +7,7 @@ This script performs basic validation of data manifests:
 - Presence of required manifest.yaml sections
 - Correct version format (spec_version, manifest_version)
 - Validity of the metadata, owner and lineage structures
-- Correctness of file references (schema.avsc, semantics.yml, quality_rules.yml, sla.yml)
+- Correctness of file references (schema.avsc, semantics.yml, sla.yml)
 
 Does not perform:
 - Breaking-change detection (see detect_breaking_changes.py)
@@ -22,14 +22,14 @@ Usage:
     python validate_manifest.py examples/sales/orders/manifest.yaml
 
     # Validate all manifests under examples/
-    python validate_manifest.py --all
+    python validate_manifest.py --all --base-path examples
 
     # Validate manifests in a specific domain
     python validate_manifest.py --domain sales
 
 Examples:
     python validate_manifest.py examples/sales/orders/manifest.yaml
-    python validate_manifest.py --all --json-output validation_report.json
+    python validate_manifest.py --all --base-path examples --json-output validation_report.json
 """
 
 import argparse
@@ -41,7 +41,19 @@ from pathlib import Path
 
 import yaml
 
-from dpm.manifest_loader import ManifestLoader, find_all_manifests
+from dpm.lib.inputs import (
+    InputError,
+    check_manifest_shape,
+    run_checked,
+    schema_fields,
+)
+from dpm.manifest_loader import (
+    REMOVED_QUALITY_RULES_MESSAGE,
+    ManifestLoader,
+)
+from dpm.selection import add_source_arguments, loader_from_args, snapshot_binding
+from dpm.semantics import parse as parse_semantics
+from dpm.sources import LocalSource
 
 logging.basicConfig(
     level=logging.INFO,
@@ -70,7 +82,7 @@ SEMANTICS_SECTION_TYPES = {
     "typical_questions": list,
     "ai_hints": dict,
 }
-ALLOWED_SEMANTICS_SECTIONS = {"version", *SEMANTICS_SECTION_TYPES}
+ALLOWED_SEMANTICS_SECTIONS = {"version", "measurements", *SEMANTICS_SECTION_TYPES}
 
 # SemVer 2.0 regex: MAJOR.MINOR.PATCH[-prerelease][+buildmetadata]
 # Ref: https://semver.org/#is-there-a-suggested-regular-expression-regex-to-check-a-semver-string
@@ -92,32 +104,20 @@ def validate_yaml_syntax(file_path: Path) -> list[str]:
     """
     errors: list[str] = []
     try:
-        with open(file_path, encoding="utf-8") as f:
-            yaml.safe_load(f)
+        yaml.safe_load(LocalSource().text(file_path))
     except yaml.YAMLError as e:
         errors.append(f"YAML syntax error: {e}")
-    except Exception as e:
+    except (OSError, UnicodeError, InputError) as e:
         errors.append(f"Error reading file: {e}")
     return errors
 
 
-def validate_semantics_file(file_path: Path) -> list[str]:
+def validate_semantics_file(file_path: Path, loader: ManifestLoader | None = None, fields: dict | None = None) -> list[str]:
     """Validate lightweight structure of semantics.yml."""
     errors: list[str] = []
 
-    try:
-        with open(file_path, encoding="utf-8") as f:
-            semantics = yaml.safe_load(f)
-    except yaml.YAMLError as e:
-        return [f"Invalid YAML in semantics file: {e}"]
-    except Exception as e:
-        return [f"Error reading semantics file: {e}"]
-
-    if semantics is None:
-        return []
-
-    if not isinstance(semantics, dict):
-        return ["Semantics file must be a YAML object"]
+    loader = loader or ManifestLoader()
+    semantics = loader.source.yaml(file_path)
 
     for section in sorted(set(semantics) - ALLOWED_SEMANTICS_SECTIONS):
         errors.append(
@@ -133,10 +133,12 @@ def validate_semantics_file(file_path: Path) -> list[str]:
                 f"expected {expected_type.__name__}, got {type(value).__name__}"
             )
 
+    if not errors:
+        errors.extend(parse_semantics(loader.source.text(file_path), fields, loader.source.label(file_path)).errors)
     return errors
 
 
-def validate_required_fields(file_path: Path, manifest: dict | None = None) -> list[str]:
+def validate_required_fields(file_path: Path, manifest: dict | None = None, loader: ManifestLoader | None = None) -> list[str]:
     """Validate required fields are present.
 
     Args:
@@ -150,12 +152,14 @@ def validate_required_fields(file_path: Path, manifest: dict | None = None) -> l
     """
     errors: list[str] = []
 
+    loader = loader or ManifestLoader()
     if manifest is None:
-        with open(file_path, encoding="utf-8") as f:
-            manifest = yaml.safe_load(f)
+        manifest = loader.source.yaml(file_path)
 
     if not manifest:
         return ["Manifest is empty"]
+
+    check_manifest_shape(manifest, file_path)
 
     kind = manifest.get("kind")
     if kind is not None and kind not in VALID_KINDS:
@@ -171,10 +175,13 @@ def validate_required_fields(file_path: Path, manifest: dict | None = None) -> l
         "schema",
         "changelog",
     ]
+    if "quality_rules" in manifest:
+        errors.append(REMOVED_QUALITY_RULES_MESSAGE)
+
     # A canonical entity carries no rows, so it needs no semantics glossary,
-    # quality rules, SLA or lineage. These stay required for data products.
+    # SLA or lineage. These stay required for data products.
     if not is_entity:
-        required_top += ["semantics", "quality_rules", "sla", "lineage"]
+        required_top += ["semantics", "sla", "lineage"]
     for field in required_top:
         if field not in manifest:
             errors.append(f"Missing required field: {field}")
@@ -216,23 +223,13 @@ def validate_required_fields(file_path: Path, manifest: dict | None = None) -> l
     if "file" in schema:
         # Validate that the referenced file exists
         schema_file_ref = schema.get("file", "")
-        schema_file_path = file_path.parent / schema_file_ref
-        if not schema_file_path.exists():
-            errors.append(f"Referenced schema file not found: {schema_file_ref}")
-        else:
-            # Validate the .avsc file is valid JSON (Avro schema)
-            try:
-                with open(schema_file_path, encoding="utf-8") as f:
-                    avro_schema = json.load(f)
-                # Check for required Avro fields
-                if "type" not in avro_schema:
-                    errors.append("Avro schema missing 'type' field")
-                if "name" not in avro_schema:
-                    errors.append("Avro schema missing 'name' field")
-                if "fields" not in avro_schema:
-                    errors.append("Avro schema missing 'fields' array")
-            except json.JSONDecodeError as e:
-                errors.append(f"Invalid JSON in schema file: {e}")
+        schema_file_path = loader.resource(file_path, schema_file_ref)
+        avro_schema = loader.load_avro_schema(schema_file_path)
+        for required in ("type", "name", "fields"):
+            if required not in avro_schema:
+                errors.append(f"Avro schema missing '{required}' field")
+        if "fields" in avro_schema and "type" in avro_schema:
+            schema_fields(avro_schema, schema_file_path)
 
         # Format is still required for multi-file structure
         if "format" not in schema:
@@ -259,7 +256,7 @@ def validate_required_fields(file_path: Path, manifest: dict | None = None) -> l
     else:
         errors.append("Schema must have either 'file' (multi-file) or 'fields' (inline)")
 
-    # semantics / quality_rules / sla / lineage describe row-bearing data and
+    # semantics / sla / lineage describe row-bearing data and
     # are required only for data products, not for canonical entities.
     if not is_entity:
         semantics = manifest.get("semantics", {})
@@ -267,29 +264,23 @@ def validate_required_fields(file_path: Path, manifest: dict | None = None) -> l
             errors.append("Missing required semantics field: file")
         else:
             semantics_file_ref = semantics.get("file", "")
-            semantics_file_path = file_path.parent / semantics_file_ref
-            if not semantics_file_path.exists():
-                errors.append(f"Referenced semantics file not found: {semantics_file_ref}")
-            else:
-                errors.extend(validate_semantics_file(semantics_file_path))
-
-        quality_rules = manifest.get("quality_rules", {})
-        if "file" not in quality_rules:
-            errors.append("Missing required quality_rules field: file")
-        else:
-            rules_file_ref = quality_rules.get("file", "")
-            rules_file_path = file_path.parent / rules_file_ref
-            if not rules_file_path.exists():
-                errors.append(f"Referenced quality rules file not found: {rules_file_ref}")
+            semantics_file_path = loader.resource(file_path, semantics_file_ref)
+            fields = None
+            if not errors:
+                native = loader.load_manifest_avro(manifest, file_path)
+                fields = {field["name"]: field["type"] for field in native.fields}
+            errors.extend(validate_semantics_file(semantics_file_path, loader, fields))
 
         sla = manifest.get("sla", {})
         if "file" not in sla:
             errors.append("Missing required sla field: file")
         else:
             sla_file_ref = sla.get("file", "")
-            sla_file_path = file_path.parent / sla_file_ref
-            if not sla_file_path.exists():
-                errors.append(f"Referenced SLA file not found: {sla_file_ref}")
+            sla_file_path = loader.resource(file_path, sla_file_ref)
+            if sla_file_path.suffix in (".yaml", ".yml"):
+                loader.source.yaml(sla_file_path)
+            else:
+                loader.source.text(sla_file_path)
 
         lineage = manifest.get("lineage", {})
         if not isinstance(lineage.get("upstream"), list):
@@ -317,7 +308,7 @@ def validate_required_fields(file_path: Path, manifest: dict | None = None) -> l
     return errors
 
 
-def validate_naming_conventions(file_path: Path, manifest: dict | None = None) -> list[str]:
+def validate_naming_conventions(file_path: Path, manifest: dict | None = None, loader: ManifestLoader | None = None) -> list[str]:
     """Validate naming conventions.
 
     Args:
@@ -331,9 +322,9 @@ def validate_naming_conventions(file_path: Path, manifest: dict | None = None) -
     """
     errors: list[str] = []
 
+    loader = loader or ManifestLoader()
     if manifest is None:
-        with open(file_path, encoding="utf-8") as f:
-            manifest = yaml.safe_load(f)
+        manifest = loader.load_manifest(file_path)
 
     metadata = manifest.get("metadata", {})
 
@@ -354,14 +345,13 @@ def validate_naming_conventions(file_path: Path, manifest: dict | None = None) -
     # Multi-file structure: load fields from .avsc file
     if "file" in schema:
         schema_file_ref = schema.get("file", "")
-        schema_file_path = file_path.parent / schema_file_ref
-        if schema_file_path.exists():
-            try:
-                with open(schema_file_path, encoding="utf-8") as f:
-                    avro_schema = json.load(f)
-                fields = avro_schema.get("fields", [])
-            except (json.JSONDecodeError, Exception):
-                pass  # Error already reported in validate_required_fields
+        schema_file_path = loader.resource(file_path, schema_file_ref)
+        avro_schema = loader.load_avro_schema(schema_file_path)
+        if "type" not in avro_schema or "fields" not in avro_schema:
+            # validate_required_fields already reports missing header values.
+            # There is no field traversal to perform until they are supplied.
+            return errors
+        fields = schema_fields(avro_schema, schema_file_path)
     else:
         # Inline structure
         fields = schema.get("fields", [])
@@ -403,8 +393,7 @@ def validate_version_format(file_path: Path, manifest: dict | None = None) -> li
     errors: list[str] = []
 
     if manifest is None:
-        with open(file_path, encoding="utf-8") as f:
-            manifest = yaml.safe_load(f)
+        manifest = LocalSource().yaml(file_path)
 
     version_fields = ("spec_version", "manifest_version")
     for field_name in version_fields:
@@ -430,7 +419,7 @@ def validate_version_format(file_path: Path, manifest: dict | None = None) -> li
     return errors
 
 
-def validate_manifest(file_path: Path) -> list[str]:
+def validate_manifest(file_path: Path, loader: ManifestLoader | None = None) -> list[str]:
     """Run all validations on a manifest file.
 
     YAML is loaded once via ``ManifestLoader`` and the parsed dict is
@@ -439,23 +428,20 @@ def validate_manifest(file_path: Path) -> list[str]:
     """
     all_errors: list[str] = []
 
-    # Syntax validation (must still open the file to catch YAML errors)
-    syntax_errors = validate_yaml_syntax(file_path)
-    if syntax_errors:
-        return syntax_errors  # Can't continue if syntax is broken
-
-    # Load YAML once and reuse across all validators
-    loader = ManifestLoader()
+    loader = loader or ManifestLoader()
     manifest = loader.load_manifest(file_path)
+    if manifest.get("schema", {}).get("format", "avro") != "avro":
+        from dpm.lib.inputs import UnsupportedInput
+        raise UnsupportedInput(loader.source.label(file_path), "avro_profile", "only Avro schemas are supported by this check")
 
-    all_errors.extend(validate_required_fields(file_path, manifest))
-    all_errors.extend(validate_naming_conventions(file_path, manifest))
+    all_errors.extend(validate_required_fields(file_path, manifest, loader))
+    all_errors.extend(validate_naming_conventions(file_path, manifest, loader))
     all_errors.extend(validate_version_format(file_path, manifest))
 
     return all_errors
 
 
-def main():
+def main(argv=None):
     parser = argparse.ArgumentParser(description="Validate data manifests")
     parser.add_argument(
         "path",
@@ -489,36 +475,45 @@ def main():
         help="Write validation report as JSON to FILE",
     )
 
-    args = parser.parse_args()
+    add_source_arguments(parser)
+    args = parser.parse_args(argv)
+    run_checked(lambda: _run(args, parser), args.json_output)
+
+
+def _run(args, parser):
 
     if args.verbose:
         logging.getLogger().setLevel(logging.DEBUG)
     elif args.quiet:
         logging.getLogger().setLevel(logging.ERROR)
 
-    base_path = Path(args.base_path)
+    loader = loader_from_args(args)
     
     if args.all:
-        manifests = find_all_manifests(base_path)
+        manifests = loader.find_all_manifests()
         if not manifests:
-            logger.error("No manifests found in examples directory")
-            sys.exit(1)
+            raise InputError(loader.source.label(loader.base_path), "discover", "no manifests found under selected catalogue roots")
     elif args.path:
         manifests = [Path(args.path)]
     else:
-        parser.print_help()
-        sys.exit(1)
+        raise InputError("manifest selection", "selection", "provide a manifest path or --all")
     
     total_errors = 0
     results_list: list[dict] = []
 
     for manifest_path in manifests:
         logger.info("Validating: %s", manifest_path)
-        errors = validate_manifest(manifest_path)
+        try:
+            errors = validate_manifest(manifest_path, loader)
+            status = "failed" if errors else "passed"
+        except InputError as input_error:
+            errors = [str(input_error)]
+            status = input_error.status
 
         result_entry = {
             "file": str(manifest_path),
             "valid": len(errors) == 0,
+            "status": status,
             "errors": errors,
         }
         results_list.append(result_entry)
@@ -542,10 +537,15 @@ def main():
 
     if args.json_output:
         report = {
+            "status": ("cannot_validate" if any(r["status"] == "cannot_validate" for r in results_list)
+                       else "unsupported" if any(r["status"] == "unsupported" for r in results_list)
+                       else "failed" if total_errors else "passed"),
             "total_files": len(manifests),
             "total_errors": total_errors,
             "results": results_list,
         }
+        if snapshot_binding(loader):
+            report["snapshot"] = snapshot_binding(loader)
         with open(args.json_output, "w", encoding="utf-8") as f:
             json.dump(report, f, indent=2, ensure_ascii=False)
         print(f"JSON report written to {args.json_output}")

@@ -5,6 +5,7 @@ import json
 import pytest
 import yaml
 
+from dpm.lib.inputs import InputError
 from dpm.manifest_loader import ManifestLoader, find_all_manifests, load_avro_schema, load_manifest
 
 # ═══════════════════════════════════════════════════════════════════════════
@@ -57,33 +58,33 @@ class TestManifestLoaderFindAllManifests:
     """Tests for the ManifestLoader.find_all_manifests() method."""
 
     def test_finds_all_manifests(self, manifests_tree):
-        loader = ManifestLoader(base_path=manifests_tree)
+        loader = ManifestLoader(base_path=manifests_tree / "examples")
         manifests = loader.find_all_manifests()
         assert len(manifests) == 2
 
     def test_results_are_sorted(self, manifests_tree):
-        loader = ManifestLoader(base_path=manifests_tree)
+        loader = ManifestLoader(base_path=manifests_tree / "examples")
         manifests = loader.find_all_manifests()
         paths_str = [str(p) for p in manifests]
         assert paths_str == sorted(paths_str)
 
     def test_filter_by_domain(self, manifests_tree):
-        loader = ManifestLoader(base_path=manifests_tree)
+        loader = ManifestLoader(base_path=manifests_tree / "examples")
         manifests = loader.find_all_manifests(domain="sales")
         assert len(manifests) == 1
         assert "sales" in str(manifests[0])
 
     def test_filter_by_domain_warehouse(self, manifests_tree):
         """The domain filter works for different domains."""
-        loader = ManifestLoader(base_path=manifests_tree)
+        loader = ManifestLoader(base_path=manifests_tree / "examples")
         manifests = loader.find_all_manifests(domain="warehouse")
         assert len(manifests) == 1
         assert "warehouse" in str(manifests[0])
 
     def test_nonexistent_domain_returns_empty(self, manifests_tree):
-        loader = ManifestLoader(base_path=manifests_tree)
-        manifests = loader.find_all_manifests(domain="nonexistent")
-        assert manifests == []
+        loader = ManifestLoader(base_path=manifests_tree / "examples")
+        with pytest.raises(InputError, match="missing"):
+            loader.find_all_manifests(domain="nonexistent")
 
     def test_no_domains_directory(self, tmp_path):
         loader = ManifestLoader(base_path=tmp_path)
@@ -126,13 +127,13 @@ class TestModuleFindAllManifests:
         assert paths_str == sorted(paths_str)
 
     def test_filter_by_domain(self, manifests_tree):
-        manifests = find_all_manifests(manifests_tree, domain="sales")
+        manifests = find_all_manifests(manifests_tree / "examples", domain="sales")
         assert len(manifests) == 1
         assert "sales" in str(manifests[0])
 
     def test_nonexistent_domain_returns_empty(self, manifests_tree):
-        manifests = find_all_manifests(manifests_tree, domain="nonexistent")
-        assert manifests == []
+        with pytest.raises(InputError, match="missing"):
+            find_all_manifests(manifests_tree / "examples", domain="nonexistent")
 
     def test_no_domains_directory(self, tmp_path):
         manifests = find_all_manifests(tmp_path)
@@ -166,7 +167,7 @@ class TestManifestLoaderLoadManifest:
     """Tests for the ManifestLoader.load_manifest() method."""
 
     def test_load_valid_yaml(self, manifests_tree):
-        loader = ManifestLoader(base_path=manifests_tree)
+        loader = ManifestLoader(base_path=manifests_tree / "examples")
         manifest_path = manifests_tree / "examples" / "sales" / "orders" / "manifest.yaml"
         data = loader.load_manifest(manifest_path)
         assert data["spec_version"] == "1.0.0"
@@ -176,19 +177,19 @@ class TestManifestLoaderLoadManifest:
         loader = ManifestLoader(base_path=tmp_path)
         empty_file = tmp_path / "empty.yaml"
         empty_file.write_text("---\n", encoding="utf-8")
-        data = loader.load_manifest(empty_file)
-        assert data == {}
+        with pytest.raises(InputError, match="shape"):
+            loader.load_manifest(empty_file)
 
     def test_load_nonexistent_file_raises(self, tmp_path):
         loader = ManifestLoader(base_path=tmp_path)
-        with pytest.raises(FileNotFoundError):
+        with pytest.raises(InputError, match="read"):
             loader.load_manifest(tmp_path / "nonexistent.yaml")
 
     def test_load_invalid_yaml_raises(self, tmp_path):
         loader = ManifestLoader(base_path=tmp_path)
         bad_file = tmp_path / "bad.yaml"
         bad_file.write_text("key:\n  - item1\n item2\n", encoding="utf-8")
-        with pytest.raises(yaml.YAMLError):
+        with pytest.raises(InputError, match="parse_yaml"):
             loader.load_manifest(bad_file)
 
     def test_utf8_encoding(self, tmp_path):
@@ -202,7 +203,7 @@ class TestManifestLoaderLoadManifest:
 
     def test_caching_returns_same_object(self, manifests_tree):
         """Caching: the second call returns the same in-memory object."""
-        loader = ManifestLoader(base_path=manifests_tree)
+        loader = ManifestLoader(base_path=manifests_tree / "examples")
         path = manifests_tree / "examples" / "sales" / "orders" / "manifest.yaml"
         data1 = loader.load_manifest(path)
         data2 = loader.load_manifest(path)
@@ -210,7 +211,7 @@ class TestManifestLoaderLoadManifest:
 
     def test_caching_uses_resolved_path(self, manifests_tree):
         """Caching uses resolve() — the same file via different paths."""
-        loader = ManifestLoader(base_path=manifests_tree)
+        loader = ManifestLoader(base_path=manifests_tree / "examples")
         path_abs = manifests_tree / "examples" / "sales" / "orders" / "manifest.yaml"
         path_with_dots = manifests_tree / "examples" / "sales" / "orders" / "." / "manifest.yaml"
 
@@ -220,7 +221,7 @@ class TestManifestLoaderLoadManifest:
 
     def test_clear_cache_reloads(self, manifests_tree):
         """clear() forces the next call to re-read the file."""
-        loader = ManifestLoader(base_path=manifests_tree)
+        loader = ManifestLoader(base_path=manifests_tree / "examples")
         path = manifests_tree / "examples" / "sales" / "orders" / "manifest.yaml"
         data1 = loader.load_manifest(path)
         loader.clear_cache()
@@ -230,7 +231,7 @@ class TestManifestLoaderLoadManifest:
 
     def test_different_files_not_cached_together(self, manifests_tree):
         """Different files are cached separately."""
-        loader = ManifestLoader(base_path=manifests_tree)
+        loader = ManifestLoader(base_path=manifests_tree / "examples")
         path1 = manifests_tree / "examples" / "sales" / "orders" / "manifest.yaml"
         path2 = manifests_tree / "examples" / "warehouse" / "inventory" / "manifest.yaml"
         data1 = loader.load_manifest(path1)
@@ -243,7 +244,7 @@ class TestManifestLoaderLoadManifest:
 
         This behavior is documented: callers must not mutate the returned data.
         """
-        loader = ManifestLoader(base_path=manifests_tree)
+        loader = ManifestLoader(base_path=manifests_tree / "examples")
         path = manifests_tree / "examples" / "sales" / "orders" / "manifest.yaml"
         data1 = loader.load_manifest(path)
         data1["metadata"]["name"] = "MODIFIED"
@@ -269,17 +270,17 @@ class TestModuleLoadManifest:
     def test_load_empty_yaml_returns_empty_dict(self, tmp_path):
         empty_file = tmp_path / "empty.yaml"
         empty_file.write_text("---\n", encoding="utf-8")
-        data = load_manifest(empty_file)
-        assert data == {}
+        with pytest.raises(InputError, match="shape"):
+            load_manifest(empty_file)
 
     def test_load_nonexistent_file_raises(self, tmp_path):
-        with pytest.raises(FileNotFoundError):
+        with pytest.raises(InputError, match="read"):
             load_manifest(tmp_path / "nonexistent.yaml")
 
     def test_load_invalid_yaml_raises(self, tmp_path):
         bad_file = tmp_path / "bad.yaml"
         bad_file.write_text("key:\n  - item1\n item2\n", encoding="utf-8")
-        with pytest.raises(yaml.YAMLError):
+        with pytest.raises(InputError, match="parse_yaml"):
             load_manifest(bad_file)
 
     def test_utf8_encoding(self, tmp_path):
@@ -321,14 +322,14 @@ class TestManifestLoaderLoadAvroSchema:
 
     def test_load_nonexistent_avsc_raises(self, tmp_path):
         loader = ManifestLoader(base_path=tmp_path)
-        with pytest.raises(FileNotFoundError):
+        with pytest.raises(InputError, match="read"):
             loader.load_avro_schema(tmp_path / "nonexistent.avsc")
 
     def test_load_invalid_json_raises(self, tmp_path):
         loader = ManifestLoader(base_path=tmp_path)
         bad_file = tmp_path / "bad.avsc"
         bad_file.write_text("{invalid json", encoding="utf-8")
-        with pytest.raises(json.JSONDecodeError):
+        with pytest.raises(InputError, match="parse_json"):
             loader.load_avro_schema(bad_file)
 
     def test_load_avro_schema_no_caching(self, tmp_path):
@@ -380,13 +381,13 @@ class TestModuleLoadAvroSchema:
         assert len(schema["fields"]) == 2
 
     def test_load_nonexistent_avsc_raises(self, tmp_path):
-        with pytest.raises(FileNotFoundError):
+        with pytest.raises(InputError, match="read"):
             load_avro_schema(tmp_path / "nonexistent.avsc")
 
     def test_load_invalid_json_raises(self, tmp_path):
         bad_file = tmp_path / "bad.avsc"
         bad_file.write_text("{invalid json", encoding="utf-8")
-        with pytest.raises(json.JSONDecodeError):
+        with pytest.raises(InputError, match="parse_json"):
             load_avro_schema(bad_file)
 
 

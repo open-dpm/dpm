@@ -6,6 +6,9 @@ used across suggest_version.py and detect_breaking_changes.py.
 
 import re
 import subprocess
+from pathlib import Path
+
+from dpm.lib.inputs import InputError
 
 __all__ = [
     "get_file_at_ref",
@@ -15,25 +18,37 @@ __all__ = [
 
 
 def get_file_at_ref(file_path: str, ref: str) -> str | None:
-    """Get file content at a specific git ref.
+    """Compatibility helper: an exact blob from the shared immutable source."""
+    from dpm.sources import GitSource
 
-    Args:
-        file_path: Relative path to the file within the repository.
-        ref: Git ref (branch, tag, or commit SHA).
-
-    Returns:
-        File content as string, or None if the file does not exist at that ref.
-    """
-    try:
-        result = subprocess.run(
-            ["git", "show", f"{ref}:{file_path}"],
-            capture_output=True,
-            text=True,
-            check=True,
-        )
-        return result.stdout
-    except subprocess.CalledProcessError:
+    source = GitSource(Path.cwd(), ref)
+    path = source.path(file_path)
+    kind = source.kind(path)
+    if kind == "missing":
         return None
+    if kind != "file":
+        raise InputError(source.label(path), "git", f"expected a file; found {kind}")
+    return source.text(path)
+
+
+def git_output(arguments: list[str], source: str) -> str:
+    try:
+        return subprocess.run(["git", *arguments], capture_output=True, text=True, check=True).stdout
+    except subprocess.CalledProcessError as error:
+        raise InputError(source, "git", (error.stderr or str(error)).strip()) from error
+    except (OSError, UnicodeError, ValueError) as error:
+        raise InputError(source, "git", str(error)) from error
+
+
+def resolve_ref(ref: str) -> str:
+    return git_output(["rev-parse", "--verify", "--end-of-options", f"{ref}^{{commit}}"], ref).strip()
+
+
+def changed_files(base_ref: str, head_ref: str) -> list[str]:
+    """All changed repository paths, without an implicit examples/ restriction."""
+    from dpm.sources import GitSource
+
+    return GitSource(Path.cwd(), base_ref).changed_paths(GitSource(Path.cwd(), head_ref))
 
 
 def parse_version(version: str) -> tuple[int, int, int]:

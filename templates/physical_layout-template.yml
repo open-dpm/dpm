@@ -5,7 +5,7 @@
 # Storage format: Apache Parquet
 # Tables: Apache Iceberg
 #
-# ⚠️ Editing this file does NOT change the manifest version!
+# Edits to this declared resource require at least a PATCH release.
 # Edited by: Data Engineers
 #
 # This file describes the physical representation of the data in the Data Lake:

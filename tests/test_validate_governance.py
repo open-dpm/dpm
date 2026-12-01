@@ -57,7 +57,6 @@ def _minimal_valid_manifest():
             "systems": {"producer": "source-system"},
         },
         "schema": {"file": "schema.avsc"},
-        "quality_rules": {"file": "rules.yaml"},
         "sla": {"file": "sla.md"},
         "lineage": {
             "upstream": ["source1"],
@@ -95,7 +94,7 @@ def _write_schema_with_pii_field(tmp_path):
 
 
 def _create_supporting_files(tmp_path):
-    """Create supporting files (schema, rules, sla) that manifests reference."""
+    """Create supporting files (schema, sla) that manifests reference."""
     # Create schema file
     schema_path = tmp_path / "schema.avsc"
     with open(schema_path, "w") as f:
@@ -105,15 +104,26 @@ def _create_supporting_files(tmp_path):
             "fields": [{"name": "id", "type": "string"}],
         }, f)
 
-    # Create quality rules file
-    rules_path = tmp_path / "rules.yaml"
-    with open(rules_path, "w") as f:
-        yaml.dump({"rules": [{"name": "test_rule", "condition": "not null"}]}, f)
-
     # Create SLA file
     sla_path = tmp_path / "sla.md"
     with open(sla_path, "w") as f:
         f.write("# SLA\n\nAvailability: 99.5%\n")
+
+
+@pytest.mark.parametrize("kind", ["data_product", "canonical_entity"])
+@pytest.mark.parametrize("value", [None, {}, [], {"file": "removed.yml"}])
+def test_removed_manifest_field_is_an_error(validator, tmp_path, kind, value):
+    manifest = _minimal_valid_manifest()
+    manifest["kind"] = kind
+    manifest["quality_rules"] = value
+    _create_supporting_files(tmp_path)
+    report = validator.validate_manifest(_write_manifest(tmp_path, manifest))
+    assert not report.passed
+    removed = [f for f in report.findings if f.rule == "quality_rules_removed"]
+    assert len(removed) == 1
+    assert removed[0].severity == Severity.ERROR
+    assert removed[0].path == "quality_rules"
+    assert "remove the quality_rules section" in removed[0].message
 
 
 # ═══════════════════════════════════════════════════════════════════════════
@@ -485,84 +495,6 @@ class TestSchemaValidation:
 
 
 # ═══════════════════════════════════════════════════════════════════════════
-# QUALITY RULES VALIDATION
-# ═══════════════════════════════════════════════════════════════════════════
-
-
-class TestQualityRulesValidation:
-    """Tests for quality rules validation."""
-
-    def test_missing_quality_rules_file_reference(self, validator, tmp_path):
-        """Manifest without quality_rules.file should produce WARNING."""
-        manifest = _minimal_valid_manifest()
-        del manifest["quality_rules"]
-        _create_supporting_files(tmp_path)
-
-        manifest_path = _write_manifest(tmp_path, manifest)
-        report = validator.validate_manifest(manifest_path)
-
-        warnings = [f for f in report.findings if f.rule == "quality_rules_reference"]
-        assert len(warnings) == 1
-        assert warnings[0].severity == Severity.WARNING
-
-    def test_pii_manifest_without_quality_rules(self, validator, tmp_path):
-        """PII manifest without quality_rules should still produce WARNING (not error)."""
-        manifest = _minimal_valid_manifest()
-        manifest["metadata"]["pii"] = True
-        del manifest["quality_rules"]
-        _create_supporting_files(tmp_path)
-
-        manifest_path = _write_manifest(tmp_path, manifest)
-        report = validator.validate_manifest(manifest_path)
-
-        warnings = [f for f in report.findings if f.rule == "quality_rules_reference"]
-        assert len(warnings) == 1
-        assert warnings[0].severity == Severity.WARNING
-
-    def test_quality_rules_file_not_found(self, validator, tmp_path):
-        """Manifest with non-existent quality_rules file should produce ERROR."""
-        manifest = _minimal_valid_manifest()
-        manifest["quality_rules"]["file"] = "nonexistent_rules.yaml"
-        _create_supporting_files(tmp_path)
-
-        manifest_path = _write_manifest(tmp_path, manifest)
-        report = validator.validate_manifest(manifest_path)
-
-        assert not report.passed
-        errors = [f for f in report.findings if f.rule == "quality_rules_exists"]
-        assert len(errors) == 1
-        assert errors[0].severity == Severity.ERROR
-
-    def test_quality_rules_file_empty(self, validator, tmp_path):
-        """Quality rules file with no rules should produce WARNING."""
-        manifest = _minimal_valid_manifest()
-        _create_supporting_files(tmp_path)
-
-        # Create empty rules file
-        rules_path = tmp_path / "rules.yaml"
-        with open(rules_path, "w") as f:
-            yaml.dump({"rules": []}, f)
-
-        manifest_path = _write_manifest(tmp_path, manifest)
-        report = validator.validate_manifest(manifest_path)
-
-        warnings = [f for f in report.findings if f.rule == "quality_rules_empty"]
-        assert len(warnings) == 1
-        assert warnings[0].severity == Severity.WARNING
-
-    def test_quality_rules_file_exists(self, validator, tmp_path):
-        """Manifest with valid quality_rules file should pass checks."""
-        manifest = _minimal_valid_manifest()
-        _create_supporting_files(tmp_path)
-
-        manifest_path = _write_manifest(tmp_path, manifest)
-        report = validator.validate_manifest(manifest_path)
-
-        errors = [f for f in report.findings if f.rule in ["quality_rules_reference", "quality_rules_exists"]]
-        assert len(errors) == 0
-
-
-# ═══════════════════════════════════════════════════════════════════════════
 # SLA VALIDATION
 # ═══════════════════════════════════════════════════════════════════════════
 
@@ -595,7 +527,8 @@ class TestSLAValidation:
         report = validator.validate_manifest(manifest_path)
 
         # Should still pass (WARNING severity)
-        assert report.passed
+        assert not report.passed
+        assert report.status == "cannot_validate"
         warnings = [f for f in report.findings if f.rule == "sla_exists"]
         assert len(warnings) == 1
         assert warnings[0].severity == Severity.WARNING
@@ -1004,7 +937,7 @@ class TestParseErrorHandling:
 
         assert not report.passed
         assert report.error_count >= 1
-        errors = [f for f in report.findings if f.rule == "parse_manifest"]
+        errors = [f for f in report.findings if f.rule == "cannot_validate"]
         assert len(errors) == 1
         assert errors[0].severity == Severity.ERROR
         assert "parsing" in errors[0].message.lower()
@@ -1016,7 +949,7 @@ class TestParseErrorHandling:
         report = validator.validate_manifest(missing_path)
 
         assert not report.passed
-        errors = [f for f in report.findings if f.rule == "parse_manifest"]
+        errors = [f for f in report.findings if f.rule == "cannot_validate"]
         assert len(errors) == 1
         assert errors[0].severity == Severity.ERROR
 

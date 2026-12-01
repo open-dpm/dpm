@@ -22,8 +22,8 @@ Output is Mermaid (default; GitLab and GitHub render it inline in Markdown) or
 JSON (a machine-readable model for a future viewer).
 
 Usage:
-    python graph.py --base-path . --registry-path examples/canonical
-    python graph.py --base-path . --registry-path examples/canonical --format json
+    python graph.py --base-path examples --registry-path examples/canonical
+    python graph.py --base-path examples --registry-path examples/canonical --format json
 """
 
 from __future__ import annotations
@@ -37,10 +37,12 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-import yaml
-
-from dpm.manifest_loader import find_all_manifests, load_avro_schema
-from dpm.validators.detect_breaking_changes import is_avro_nullable
+from dpm.avro import is_nullable
+from dpm.comparison import Catalog
+from dpm.lib.inputs import run_checked
+from dpm.manifest_loader import ManifestLoader
+from dpm.selection import add_source_arguments, loader_from_args, snapshot_binding
+from dpm.sources import GitSource
 from dpm.validators.validate_conformance import ENTITY_REF_RE
 from dpm.validators.validate_manifest import CANONICAL_ENTITY_KIND
 
@@ -99,29 +101,17 @@ class Graph:
 
 
 def _load_entity_attributes(
-    entity_manifest: dict[str, Any], manifest_path: Path
+    entity_manifest: dict[str, Any], manifest_path: Path, loader: ManifestLoader | None = None
 ) -> tuple[list[str], list[str]]:
     """Return (mandatory, optional) attribute names from the entity's Avro schema.
 
     Mirrors ``ConformanceValidator._load_schema_fields``: the schema file is
     ``manifest["schema"]["file"]`` relative to the manifest directory; a
-    missing/unreadable schema yields empty lists. Mandatory attributes are the
+    missing/unreadable schema refuses the graph. Mandatory attributes are the
     non-nullable fields.
     """
-    schema_block = entity_manifest.get("schema")
-    if not isinstance(schema_block, dict):
-        return [], []
-    schema_file = schema_block.get("file")
-    if not isinstance(schema_file, str):
-        return [], []
-    schema_path = manifest_path.parent / schema_file
-    try:
-        schema = load_avro_schema(schema_path)
-    except (OSError, json.JSONDecodeError):
-        return [], []
-    fields = schema.get("fields", [])
-    if not isinstance(fields, list):
-        return [], []
+    loader = loader or ManifestLoader()
+    fields = loader.load_manifest_avro(entity_manifest, manifest_path).fields
     mandatory: list[str] = []
     optional: list[str] = []
     for fld in fields:
@@ -130,49 +120,27 @@ def _load_entity_attributes(
         fname = fld.get("name")
         if not isinstance(fname, str):
             continue
-        (optional if is_avro_nullable(fld) else mandatory).append(fname)
+        (optional if is_nullable(fld.get("type")) else mandatory).append(fname)
     return mandatory, optional
 
 
-def _discover_registry_entities(registry_path: Path) -> dict[tuple[str, str], EntityNode]:
-    """Discover canonical entities under ``<registry>/<entity>/v<major>/``.
-
-    Keyed by ``(directory_name, major)`` — the directory name is what a
-    product's ``conforms_to`` reference resolves against (see
-    ``ConformanceValidator._validate_entry``), not the manifest's display name.
-    """
-    entities: dict[tuple[str, str], EntityNode] = {}
-    for manifest_path in sorted(registry_path.glob("*/v*/manifest.yaml")):
-        version_match = VERSION_DIR_RE.match(manifest_path.parent.name)
-        if not version_match:
-            continue
-        major = version_match.group(1)
-        try:
-            with open(manifest_path, encoding="utf-8") as f:
-                manifest = yaml.safe_load(f) or {}
-        except (OSError, yaml.YAMLError):
-            continue
-        if not isinstance(manifest, dict) or manifest.get("kind") != CANONICAL_ENTITY_KIND:
-            continue
-        name = manifest_path.parent.parent.name
-        status = manifest.get("status")
-        mandatory, optional = _load_entity_attributes(manifest, manifest_path)
-        entities[(name, major)] = EntityNode(
-            name=name,
-            major=major,
-            status=status if isinstance(status, str) else "",
-            resolved=True,
-            mandatory=mandatory,
-            optional=optional,
-        )
+def _discover_registry_entities(registry_path: Path, loader: ManifestLoader | None = None) -> dict[tuple[str, str], EntityNode]:
+    loader = loader or ManifestLoader(registry_path)
+    catalog = Catalog(loader.source, registry_path, registry_path)
+    entities = {}
+    for (name, major), contract in catalog.canonical.items():
+        mandatory, optional = _load_entity_attributes(contract.manifest, contract.path, loader)
+        entities[(name, str(major))] = EntityNode(name, str(major), contract.manifest.get("status", ""),
+                                               True, mandatory, optional)
     return entities
 
 
-def build_graph(base_path: Path, registry_path: Path | None) -> Graph:
+def build_graph(base_path: Path, registry_path: Path | None, loader: ManifestLoader | None = None) -> Graph:
     """Build the conformance graph from manifests under base_path and a registry."""
+    loader = loader or ManifestLoader(base_path)
     entity_map: dict[tuple[str, str], EntityNode] = {}
     if registry_path is not None:
-        entity_map = _discover_registry_entities(registry_path)
+        entity_map = _discover_registry_entities(registry_path, loader)
         if not entity_map:
             print(
                 f"warning: no canonical entities found under {registry_path}",
@@ -182,12 +150,8 @@ def build_graph(base_path: Path, registry_path: Path | None) -> Graph:
     products: list[ProductNode] = []
     edges: dict[tuple[str, str], Edge] = {}
 
-    for manifest_path in find_all_manifests(base_path):
-        try:
-            with open(manifest_path, encoding="utf-8") as f:
-                manifest = yaml.safe_load(f) or {}
-        except (OSError, yaml.YAMLError):
-            continue
+    for manifest_path in loader.find_all_manifests():
+        manifest = loader.load_manifest(manifest_path)
         if not isinstance(manifest, dict):
             continue
         # Canonical entities are drawn from the registry, not as products.
@@ -318,7 +282,7 @@ def render_json(graph: Graph) -> str:
     )
 
 
-def main() -> None:
+def main(argv=None) -> None:
     """Entry point."""
     parser = argparse.ArgumentParser(
         description="Render the conformance graph (products <-> canonical entities)"
@@ -334,10 +298,20 @@ def main() -> None:
     )
     parser.add_argument("--output", help="Write output to a file instead of stdout")
 
-    args = parser.parse_args()
+    add_source_arguments(parser)
+    args = parser.parse_args(argv)
+    run_checked(lambda: _run(args, parser), args.output)
+
+
+def _run(args: argparse.Namespace, parser: argparse.ArgumentParser) -> None:
     registry_path = Path(args.registry_path) if args.registry_path else None
-    graph = build_graph(Path(args.base_path), registry_path)
+    loader = loader_from_args(args)
+    graph = build_graph(Path(args.base_path or "."), registry_path, loader)
     output = render_json(graph) if args.format == "json" else render_mermaid(graph)
+    if isinstance(loader.source, GitSource) and args.format == "json":
+        data = json.loads(output)
+        data["snapshot"] = snapshot_binding(loader)
+        output = json.dumps(data, indent=2)
 
     if args.output:
         with open(args.output, "w", encoding="utf-8") as f:

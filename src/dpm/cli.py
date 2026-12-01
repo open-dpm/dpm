@@ -4,7 +4,10 @@
 from __future__ import annotations
 
 import argparse
-import sys
+import importlib
+
+from dpm.lib.inputs import InputError, run_checked
+from dpm.selection import add_release_arguments, add_source_arguments
 
 
 def _build_parser() -> argparse.ArgumentParser:
@@ -16,14 +19,9 @@ def _build_parser() -> argparse.ArgumentParser:
 
     p_validate = sub.add_parser("validate", help="Validate manifest.yaml structure")
     p_validate.add_argument("path", nargs="?", help="Path to manifest.yaml")
-    p_validate.add_argument("--all", action="store_true", help="Validate all manifests in examples/")
-    p_validate.add_argument("--base-path", default=".", help="Base path for examples directory")
+    p_validate.add_argument("--all", action="store_true", help="Validate all manifests under the selected roots")
+    p_validate.add_argument("--base-path", default=".", help="Explicit catalogue root (default: .)")
     p_validate.add_argument("--json-output", metavar="FILE", help="Write JSON report to FILE")
-
-    p_rules = sub.add_parser("validate-rules", help="Validate quality_rules.yml files")
-    p_rules.add_argument("path", nargs="?", help="Path to quality_rules.yml")
-    p_rules.add_argument("--all", action="store_true", help="Validate all quality rules")
-    p_rules.add_argument("--base-path", default=".")
 
     p_gov = sub.add_parser("governance", help="Validate governance requirements")
     p_gov.add_argument("path", nargs="?", help="Path to manifest.yaml")
@@ -36,8 +34,17 @@ def _build_parser() -> argparse.ArgumentParser:
     p_break.add_argument("--output", help="Output JSON report path")
 
     p_version = sub.add_parser("suggest-version", help="Suggest semver bump")
-    p_version.add_argument("--breaking-changes-file", required=True)
+    p_version.add_argument("--breaking-changes-file", help="Optional bound upstream report")
     p_version.add_argument("--output", help="Output JSON path")
+
+    p_check = sub.add_parser("check-version", help="Check version and declared meaning between Git commits")
+    p_release = sub.add_parser("check-release", help="Check all local release requirements")
+    p_consumers = sub.add_parser("analyze-impact", help="Show exact registered consumer dependencies")
+    for command_parser in [p_check, p_release, p_consumers]:
+        command_parser.add_argument("--breaking-changes-file", help="Optional bound report; snapshots are always rechecked")
+        command_parser.add_argument("--output", help="Output JSON path")
+    p_consumers.add_argument("--manifest", help="Select a changed manifest")
+    p_consumers.add_argument("--local", action="store_true", help="Standalone descriptive lineage preview")
 
     p_conf = sub.add_parser(
         "validate-conformance", help="Validate product conformance to canonical entities"
@@ -66,110 +73,66 @@ def _build_parser() -> argparse.ArgumentParser:
     p_graph.add_argument("--format", choices=["mermaid", "json"], default="mermaid")
     p_graph.add_argument("--output", help="Write output to a file instead of stdout")
 
+    p_gov.add_argument("--output", help="Output JSON report")
+    p_version.add_argument("--manifest", help="Select a manifest in the comparison")
+    p_version.add_argument("--local", action="store_true", help="Standalone local manifest and unbound report")
+    for command_parser in [p_validate, p_gov, p_graph]:
+        add_source_arguments(command_parser)
+    for command_parser in [p_break, p_version, p_conf, p_impact]:
+        add_source_arguments(command_parser, compare=True)
+    for command_parser in [p_check, p_release, p_consumers]:
+        add_source_arguments(command_parser, compare=True)
+    for command_parser in [p_check, p_release, p_consumers, p_version]:
+        add_release_arguments(command_parser)
+
     return parser
 
 
 def main(argv: list[str] | None = None) -> None:
     parser = _build_parser()
     args = parser.parse_args(argv)
+    run_checked(lambda: _run(args, parser), getattr(args, "output", None) or getattr(args, "json_output", None))
 
-    if args.command == "validate":
-        from dpm.validators import validate_manifest as vm
 
-        sys.argv = ["validate_manifest"]
+def _run(args: argparse.Namespace, parser: argparse.ArgumentParser) -> None:
+    modules = {
+        "validate": "dpm.validators.validate_manifest",
+        "governance": "dpm.validators.validate_governance",
+        "breaking-changes": "dpm.validators.detect_breaking_changes",
+        "suggest-version": "dpm.validators.suggest_version",
+        "check-version": "dpm.validators.check_version_bump",
+        "check-release": "dpm.validators.check_release",
+        "analyze-impact": "dpm.validators.analyze_impact",
+        "validate-conformance": "dpm.validators.validate_conformance",
+        "conformance-impact": "dpm.validators.conformance_impact",
+        "graph": "dpm.graph",
+    }
+    forwarded: list[str] = []
+    for name in ["repo_path", "base_path", "registry_path", "ref", "base_ref", "head_ref", "output", "json_output", "published_repo", "release_catalog", "consumer_registry"]:
+        value = getattr(args, name, None)
+        if value is not None:
+            forwarded.extend(["--" + name.replace("_", "-"), str(value)])
+    if args.command in ("validate", "governance", "validate-conformance"):
         if args.all:
-            sys.argv += ["--all", "--base-path", args.base_path]
+            forwarded.append("--all")
         elif args.path:
-            sys.argv += [args.path]
+            forwarded.append(args.path)
         else:
-            parser.error("validate requires path or --all")
-        if args.json_output:
-            sys.argv += ["--json-output", args.json_output]
-        vm.main()
-
-    elif args.command == "validate-rules":
-        from dpm.validators import validate_quality_rules as vqr
-
-        sys.argv = ["validate_quality_rules"]
-        if args.all:
-            sys.argv += ["--all", "--base-path", args.base_path]
-        elif args.path:
-            sys.argv += [args.path]
-        else:
-            parser.error("validate-rules requires path or --all")
-        vqr.main()
-
-    elif args.command == "governance":
-        from dpm.validators import validate_governance as vg
-
-        sys.argv = ["validate_governance"]
-        if args.all:
-            sys.argv += ["--all", "--base-path", args.base_path]
-        elif args.path:
-            sys.argv += [args.path]
-        else:
-            parser.error("governance requires path or --all")
-        vg.main()
-
-    elif args.command == "breaking-changes":
-        from dpm.validators import detect_breaking_changes as dbc
-
-        sys.argv = [
-            "detect_breaking_changes",
-            "--base-ref", args.base_ref,
-            "--head-ref", args.head_ref,
-        ]
-        if args.output:
-            sys.argv += ["--output", args.output]
-        dbc.main()
-
-    elif args.command == "suggest-version":
-        from dpm.validators import suggest_version as sv
-
-        sys.argv = [
-            "suggest_version",
-            "--breaking-changes-file", args.breaking_changes_file,
-        ]
-        if args.output:
-            sys.argv += ["--output", args.output]
-        sv.main()
-
-    elif args.command == "validate-conformance":
-        from dpm.validators import validate_conformance as vc
-
-        sys.argv = ["validate_conformance", "--registry-path", args.registry_path]
-        if args.all:
-            sys.argv += ["--all", "--base-path", args.base_path]
-        elif args.path:
-            sys.argv += [args.path]
-        else:
-            parser.error("validate-conformance requires path or --all")
-        if args.output:
-            sys.argv += ["--output", args.output]
-        vc.main()
-
+            if not (getattr(args, "output", None) or getattr(args, "json_output", None)):
+                parser.error(f"{args.command} requires path or --all")
+            raise InputError(args.command, "selection", "provide a manifest path or --all")
+    elif args.command in ("suggest-version", "check-version", "check-release", "analyze-impact"):
+        if args.breaking_changes_file:
+            forwarded += ["--breaking-changes-file", args.breaking_changes_file]
+        if getattr(args, "manifest", None):
+            forwarded += ["--manifest", args.manifest]
+        if getattr(args, "local", False):
+            forwarded.append("--local")
     elif args.command == "conformance-impact":
-        from dpm.validators import conformance_impact as ci
-
-        sys.argv = [
-            "conformance_impact",
-            "--entity", args.entity,
-            "--version", args.version,
-            "--base-path", args.base_path,
-        ]
-        if args.output:
-            sys.argv += ["--output", args.output]
-        ci.main()
-
+        forwarded += ["--entity", args.entity, "--version", args.version]
     elif args.command == "graph":
-        from dpm import graph
-
-        sys.argv = ["graph", "--base-path", args.base_path, "--format", args.format]
-        if args.registry_path:
-            sys.argv += ["--registry-path", args.registry_path]
-        if args.output:
-            sys.argv += ["--output", args.output]
-        graph.main()
+        forwarded += ["--format", args.format]
+    importlib.import_module(modules[args.command]).main(forwarded)
 
 
 if __name__ == "__main__":

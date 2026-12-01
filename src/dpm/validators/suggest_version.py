@@ -12,19 +12,27 @@ Versioning rules:
 
 Usage:
     python suggest_version.py --breaking-changes-file breaking_changes_report.json
-    python suggest_version.py --manifest examples/sales/orders/manifest.yaml
+    python suggest_version.py --local --manifest examples/sales/orders/manifest.yaml
 """
 
 import argparse
 import json
-import subprocess
 import sys
 from pathlib import Path
 
-import yaml
 from pydantic import BaseModel
 
+from dpm.comparison import ChangeSet, Version
 from dpm.lib.common import bump_version, get_file_at_ref, parse_version
+from dpm.lib.inputs import InputError, parse_manifest, read_changes_report, run_checked
+from dpm.selection import (
+    add_release_arguments,
+    add_source_arguments,
+    loader_from_args,
+    reject_removed_release_catalog,
+)
+from dpm.sources import LocalSource
+from dpm.validators.check_release import evaluate
 
 
 class VersionSuggestion(BaseModel):
@@ -35,47 +43,26 @@ class VersionSuggestion(BaseModel):
     bump_type: str  # major, minor, patch, none
     reasons: list[str]
     
+    branch_id: dict | None = None
+
     model_config = {
         "use_enum_values": True,
     }
 
 
-def get_changed_manifests(base_ref: str, head_ref: str) -> list[str]:
-    """Get list of changed manifest files."""
-    try:
-        result = subprocess.run(
-            ["git", "diff", "--name-only", base_ref, head_ref, "--", "examples/"],
-            capture_output=True,
-            text=True,
-            check=True,
-        )
-        files = result.stdout.strip().split("\n")
-        
-        # Find manifest.yaml files
-        manifest_files = []
-        for f in files:
-            if f and f.endswith("manifest.yaml"):
-                manifest_files.append(f)
-            elif f and "examples/" in f:
-                # Check if there's a manifest.yaml in this directory
-                parts = f.split("/")
-                if len(parts) >= 3:
-                    manifest_path = f"examples/{parts[1]}/{parts[2]}/manifest.yaml"
-                    if manifest_path not in manifest_files:
-                        manifest_files.append(manifest_path)
-        
-        return list(set(manifest_files))
-    except subprocess.CalledProcessError:
-        return []
+def get_changed_manifests(base_ref: str = "origin/main", head_ref: str = "HEAD", *, base_path: str = ".", repo_path: str = ".", registry_path: str | None = None) -> list[str]:
+    """Compatibility discovery adapter over the common change set."""
+    comparison = ChangeSet(repo_path, base_ref, head_ref, base_path, registry_path)
+    paths = set()
+    for entry in comparison.changed:
+        contract = entry.new or entry.old
+        assert contract is not None
+        paths.add(str(contract.path))
+    return sorted(paths)
 
 
 def load_breaking_changes(report_path: str) -> dict:
-    """Load breaking changes report."""
-    path = Path(report_path)
-    if path.exists():
-        with open(path, encoding="utf-8") as f:
-            return json.load(f)
-    return {"changes": [], "has_breaking_changes": False}
+    return read_changes_report(report_path)
 
 
 def determine_bump_type(changes: list[dict]) -> tuple[str, list[str]]:
@@ -114,33 +101,34 @@ def suggest_for_manifest(
     manifest_path: str,
     changes: list[dict],
     base_ref: str,
+    *, current_manifest: dict | None = None, previous_manifest: dict | None = None,
+    snapshot: bool = False,
 ) -> VersionSuggestion | None:
     """Generate version suggestion for a manifest."""
     path = Path(manifest_path)
     
-    if not path.exists():
-        return None
+    if current_manifest is None:
+        current_manifest = LocalSource().manifest(path)
     
-    with open(path, encoding="utf-8") as f:
-        current_manifest = yaml.safe_load(f)
-    
-    current_version = current_manifest.get("manifest_version", "1.0.0")
+    current_version = Version.parse(current_manifest.get("manifest_version"), str(path)).text
     metadata = current_manifest.get("metadata", {})
     manifest_name = f"{metadata.get('namespace', 'unknown')}/{metadata.get('name', 'unknown')}"
     
     # Filter changes for this manifest
     manifest_changes = [
         c for c in changes
-        if c.get("manifest", "") == metadata.get("name", "")
+        if c.get("manifest", "") in (metadata.get("name", ""), manifest_name)
     ]
     
     # If no specific changes found, check if version already bumped
     if not manifest_changes:
         # Check old version
-        old_content = get_file_at_ref(manifest_path, base_ref)
-        if old_content:
-            old_manifest = yaml.safe_load(old_content)
-            old_version = old_manifest.get("manifest_version", "1.0.0")
+        old_manifest = previous_manifest
+        if not snapshot:
+            old_content = get_file_at_ref(manifest_path, base_ref)
+            old_manifest = parse_manifest(old_content, f"{base_ref}:{manifest_path}") if old_content is not None else None
+        if old_manifest is not None:
+            old_version = Version.parse(old_manifest.get("manifest_version"), str(path)).text
             
             if old_version != current_version:
                 return VersionSuggestion(
@@ -159,10 +147,12 @@ def suggest_for_manifest(
     
     # Check if version was already bumped correctly
     if bump_type != "none":
-        old_content = get_file_at_ref(manifest_path, base_ref)
-        if old_content:
-            old_manifest = yaml.safe_load(old_content)
-            old_version = old_manifest.get("manifest_version", "1.0.0")
+        old_manifest = previous_manifest
+        if not snapshot:
+            old_content = get_file_at_ref(manifest_path, base_ref)
+            old_manifest = parse_manifest(old_content, f"{base_ref}:{manifest_path}") if old_content is not None else None
+        if old_manifest is not None:
+            old_version = Version.parse(old_manifest.get("manifest_version"), str(path)).text
             
             old_major, old_minor, old_patch = parse_version(old_version)
             cur_major, cur_minor, cur_patch = parse_version(current_version)
@@ -196,42 +186,52 @@ def suggest_for_manifest(
     )
 
 
-def main():
+def main(argv=None):
     parser = argparse.ArgumentParser(description="Suggest version bumps for manifests")
     parser.add_argument("--output", help="Output file for JSON report")
     parser.add_argument("--manifest", help="Path to specific manifest to analyze")
     parser.add_argument(
         "--breaking-changes-file",
-        default="breaking_changes_report.json",
+        default=None,
         help="Path to breaking changes report",
     )
     parser.add_argument("--base-ref", default="origin/main", help="Base git ref")
     parser.add_argument("--head-ref", default="HEAD", help="Head git ref")
     
-    args = parser.parse_args()
+    parser.add_argument("--local", action="store_true", help="Explicit standalone local report/manifest; no Git comparison claim")
+    add_source_arguments(parser, compare=True)
+    add_release_arguments(parser)
+    args = parser.parse_args(argv)
+    run_checked(lambda: _run(args, parser), args.output)
+
+
+def _run(args, parser):
+    reject_removed_release_catalog(args)
     
-    # Load breaking changes
-    breaking_report = load_breaking_changes(args.breaking_changes_file)
+    if not args.local:
+        _run_git(args)
+        return
+    # Standalone preview retains its historical default filename.
+    breaking_report = load_breaking_changes(args.breaking_changes_file or "breaking_changes_report.json")
     changes = breaking_report.get("changes", [])
     
     suggestions = []
     
-    if args.manifest:
-        # Analyze specific manifest
-        suggestion = suggest_for_manifest(args.manifest, changes, args.base_ref)
+    comparison = None
+    if args.local:
+        if not args.manifest or any((args.base_ref, args.head_ref, args.ref)) or "comparison" in breaking_report:
+            raise InputError("--local", "selection", "local mode needs one manifest and an unbound report, without Git refs")
+        loader = loader_from_args(args)
+        suggestion = suggest_for_manifest(args.manifest, changes, "", snapshot=True, current_manifest=loader.load_manifest(Path(args.manifest)))
         if suggestion:
             suggestions.append(suggestion)
     else:
-        # Analyze all changed manifests
-        changed_manifests = get_changed_manifests(args.base_ref, args.head_ref)
-        
-        for manifest_path in changed_manifests:
-            suggestion = suggest_for_manifest(manifest_path, changes, args.base_ref)
-            if suggestion:
-                suggestions.append(suggestion)
-    
+        _run_git(args)
+        return
+
     # Build report
     report = {
+        "status": "failed" if any(s.bump_type == "major" for s in suggestions) else "passed",
         "total_manifests": len(suggestions),
         "bump_required": sum(1 for s in suggestions if s.bump_type != "none"),
         "bump_summary": {
@@ -243,6 +243,7 @@ def main():
         "suggestions": [s.model_dump() for s in suggestions],
     }
     
+    report["mode"] = "git" if comparison else "local"
     # Output
     if args.output:
         with open(args.output, "w", encoding="utf-8") as f:
@@ -283,6 +284,41 @@ def main():
         sys.exit(1)
     
     sys.exit(0)
+
+
+def _run_git(args):
+    report = evaluate(args)
+    entries = report["contracts"]
+    if args.manifest:
+        entries = [entry for entry in entries if args.manifest in (entry["old_path"], entry["new_path"])]
+        if len(entries) != 1:
+            raise InputError(args.manifest, "selection", "select exactly one changed manifest")
+    suggestions = []
+    for item in entries:
+        minimum = item["minimum_bump"]
+        satisfied = item["status"] == "passed"
+        proposed = item["new_version"] if satisfied else item["suggested_version"]
+        available = proposed is not None and item["status"] not in ("cannot_validate", "unsupported")
+        suggestions.append({"manifest": item["manifest"], "branch_id": item["branch_id"],
+            "current_version": item["new_version"], "suggested_version": proposed if available else None,
+            "bump_type": ("none" if satisfied else minimum) if available else None,
+            "sla": item.get("sla"),
+            "requires_separate_major": available and minimum == "major" and item.get("lifecycle") != "new_major",
+            "reasons": item.get("reasons", []) + [finding["message"] for finding in item["findings"]]})
+    report.update(mode="git", suggestions=suggestions, total_manifests=len(suggestions),
+        bump_required=sum(s["bump_type"] not in (None, "none") for s in suggestions),
+        suggestions_unavailable=sum(s["suggested_version"] is None for s in suggestions),
+        bump_summary={level: sum(s["bump_type"] == level for s in suggestions) for level in ["major", "minor", "patch", "none"]})
+    if args.output:
+        from dpm.lib.inputs import write_json
+        write_json(args.output, report)
+    print(f"VERSION SUGGESTION: {report['status']}")
+    for suggestion in suggestions:
+        if suggestion["suggested_version"] is None:
+            print(f"{suggestion['manifest']}: no version recommendation; resolve the reported validation findings")
+        else:
+            print(f"{suggestion['manifest']}: {suggestion['suggested_version']} ({suggestion['bump_type']})")
+    sys.exit(0 if report["status"] == "passed" else 1)
 
 
 if __name__ == "__main__":

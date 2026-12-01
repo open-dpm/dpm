@@ -1,0 +1,188 @@
+# Versions, declared meaning and consumer dependencies
+
+`dpm check-release` checks a proposed change using two immutable Git commits. It combines structure, governance, Avro compatibility, declared measurement meaning, canonical requirements, versions, supported branches and registered consumer pins. `passed` means those **local checks** passed. Protected CI and publication are separate deployment steps; the command does not publish anything or inspect databases.
+
+```sh
+dpm check-release --repo-path . --base-ref BASE_COMMIT --head-ref HEAD_COMMIT \
+  --base-path demo/contracts --registry-path examples/canonical \
+  --published-repo /path/to/published.git --consumer-registry demo/consumers.yml \
+  --output release-report.json
+```
+
+Keep one working directory per supported major, for example `contracts/orders/v1/`. PATCH and MINOR edit that directory; no release directories or copied bundles are required. Contract inputs and consumer registries come from the selected commits, so dirty or deleted working files do not change the result. The explicitly selected published repository supplies immutable historical Git objects through the descriptor format below. It may be the same complete local repository or a separate bare repository; the checker does not fetch objects.
+
+The MR base/head pair identifies the proposed changes and consumer transitions. Version checks compare HEAD against the **last published release of each major**, including accumulated unpublished changes before the MR base. Candidates comprise MR-touched branches plus pending changes to already published branches. Untouched never-published drafts are excluded. Selecting a different catalogue root changes the discovery scope; it does not prove that newly discovered drafts were previously published.
+
+The intended sequence is: edit the working contract; run `suggest-version --published-repo ...`; have the author confirm the number in `manifest_version`; run `check-release`; merge; publish the accepted exact commit through a trusted publisher; then migrate consumer pins. The CLI checks the candidate. In the [self-managed GitLab integration](ci-gitlab.md), a protected main-branch job publishes the accepted commit automatically. A candidate is not a published version and cannot be pinned by a consumer.
+
+`check-version`, Git `suggest-version` and Git `analyze-impact` use the same internal decision. An optional `--breaking-changes-file` must match the selected commits, roots and changed branches. Its classifications are rechecked against source contents. These commands provide narrower results and never grant release permission. Local `suggest-version --local` and the Python impact adapter are descriptive previews based on supplied reports/lineage.
+
+## Version rules
+
+| Change | Requirement within a supported major |
+| --- | --- |
+| Metadata, documentation, editorial SLA changes or declared resource filename | PATCH |
+| Stronger supported SLA promise | MINOR |
+| Weaker or removed supported SLA promise | Separate major branch |
+| New nullable field with a supported default, compatible in both Avro directions | MINOR |
+| Removed/required field, incompatible reading, changed existing default or known meaning | Separate major branch |
+| Version bookkeeping alone | Rejected |
+| Unchanged snapshots | Recheck only; no new release |
+| Move the whole directory without changing bundle-relative paths or bytes | No release |
+
+A new major declares `predecessor: {product: orders/orders, version: 1.0.0}`. It must resolve to an exact published lower major, which must remain supported in the working catalogue. Its original bundle stays readable at the published commit/path, even after a working directory moves. New minor and major versions reset lower components. Full SemVer identifiers are preserved in release IDs and pins; precedence ignores build metadata. Equal-precedence latest releases are ambiguous and rejected. A build suffix alone is not a version increase. Branch removal, automatic retirement and rewriting released versions are rejected. A new product can have a first release without a predecessor; simultaneous first branches have no proven ordering.
+
+The resource inventory includes schema, semantics, SLA, runbook and physical layout. Physical-layout content is included in the diff and digest; there is no physical-layout compatibility engine.
+
+`spec_version: "1.0.0"` describes the manifest format. `manifest_version` identifies a contract release. `semantics.version` describes a separate metadata format.
+
+## Declared SLA changes
+
+The narrow `dpm-sla-v1` profile compares YAML `.yml`/`.yaml` SLA resources from
+the published predecessor and candidate. It does not measure actual service or
+interpret promises written in prose. No new marker is required in existing SLA
+files. A legacy `version` field is preserved as opaque content, not a provider
+version or an instruction to select another parser; changing it is unsupported.
+
+| Promise | Stronger (MINOR) | Weaker (separate major) |
+| --- | --- | --- |
+| `freshness.max_age` | Lower maximum age | Higher maximum age |
+| `availability.target` | Higher availability percentage | Lower percentage |
+| `retention.prod.duration` | Longer minimum availability of retained production data | Shorter period |
+
+Adding a supported promise requires MINOR; removing one requires a separate
+major. Improvements never compensate for weakening another promise. Known
+weakening can be released in a new major alongside the supported old one;
+unknown or ambiguous changes cannot receive automatic approval even there.
+Retention here is a consumer-facing minimum in this profile, not a legal
+retention decision or permission to disregard privacy/erasure obligations.
+
+Values must load as YAML strings; quote them in source for clarity. Percentages
+use decimal notation followed by `%`, between `0%` and `100%` inclusive, with no
+sign, exponent, whitespace or leading zeros. Durations use the positive subset
+`P[nY][nM][nD][T[nH][nM][nS]]`: at least one component, a time component after
+`T`, and fractional digits only for seconds. Zero durations, signs and weeks are
+unsupported. Each value is at most 128 ASCII characters. Numeric comparison is
+exact: `PT60M` equals `PT1H`, and `P12M` equals `P1Y`.
+
+Calendar months stay distinct from fixed days. The small comparator uses the
+four reference dates described by [W3C duration ordering](https://www.w3.org/TR/xmlschema11-2/#duration);
+this is a limited DPM profile, not full XSD/ISO conformance. `P7Y` to `P1D` is
+weaker, while `P1M` versus `P30D` returns `cannot_validate/duration_unordered`.
+Equality requires identical normalized months and seconds; other cases with
+equal anchor results also remain unordered.
+
+Comments, mapping order, equivalent supported values and a relative filename
+change can remain PATCH. The only editable descriptive values are strings at
+`description`, `retention.prod.reason`, and
+`escalation.level_[1-3].{team,mattermost,email}`. Arbitrary nested descriptions or
+container contents are not editorial exceptions. Empty grouping maps for these
+paths carry no separate promise. The complete remaining document is compared
+with exact types/numbers and sequence order preserved. Changes to timestamp
+fields, schedules, maintenance, response time, alert thresholds, privacy rules
+or other unknown conditions return `cannot_validate`; unchanged conditions may
+stay in the file. Renaming a file does not hide its other changes.
+
+Structured SLA uses a strict YAML subset: unique string keys, no aliases, merge
+keys, cycles, non-finite values or unsupported YAML types; nesting is limited to
+32 levels. Existing files outside this subset require deliberate migration;
+published history is not rewritten. Non-YAML SLA is opaque: unchanged bytes and
+byte-identical renames remain usable, but edited text or a format transition is
+not automatically classified. A first release validates supported values without
+claiming compatibility with a predecessor. Canonical entities without SLA remain
+exempt; a data product still requires its SLA resource.
+
+All Git version/suggestion/impact/full checks use this one calculation. Reports
+include `sla.profile`, `status`, `changes`, `minimum_bump`, `reasons` and source
+bindings. An unclassified SLA gets no suggested safe version. Full checks also
+validate unchanged current and registered historical contracts through each
+contract's own immutable source. A pin's invalid SLA cannot be hidden by fixing
+the working file. Local descriptive previews and `breaking-changes` alone do not
+grant release permission.
+
+Unavailable suggestions are counted separately from classified version bumps.
+Suggestions and impact keep unclassified SLA changes unknown instead of labelling
+them PATCH. Removing a required data-product SLA must be fixed before a version
+can be recommended, including in the narrow version commands.
+
+## Declared measurement meaning
+
+Legacy semantics format `"1.0"` remains readable; missing measurements mean `unknown`, with no assumed currency or unit. Format `"1.1"` adds:
+
+```yaml
+version: "1.1"
+measurements:
+  total_amount:
+    unit: currency
+    scale: "1"
+    currency_field: currency
+```
+
+`scale` is the positive decimal value of one stored unit in major currency units: `"1"` for rubles, `"0.01"` for kopecks when the record's currency is RUB. The currency is supplied by the named string field; the checker does not read or verify its values. The current measurement profile supports currency amounts only. Amount, currency, time-basis and default-time-field references must exist with supported types. Time fields use Avro `long` with `logicalType: timestamp-millis`, including the supported nullable form. The string `"none"` explicitly means no time field.
+
+Known unit/scale/currency, time basis and grain changes require a separate major. Known meaning cannot silently disappear from a retained field. Explicit removal of a field together with its measurement is allowed in a separate major, while required corporate fields still cannot be removed. Cross-major field correspondence follows identical names or explicit, unambiguous canonical mappings; an ambiguous rename is not treated as a proven removal. Free-text descriptions are not interpreted as proof of equivalent meaning.
+
+For old unknown measurements, an owner can add an exact-base declaration in the **new** release:
+
+```yaml
+semantic_confirmation:
+  from: {product: orders/orders, version: 1.0.0}
+  rationale: "Owner confirms the previous unit; no observations are claimed"
+  previous_measurements:
+    total_amount: {unit: currency, scale: "1", currency_field: currency}
+```
+
+The declared old measurements must match the new normalized measurements. If old grain/time basis was unknown too, `previous_interpretation` must confirm those values. The report says `confirmed_by_declaration`, never observed data. Confirmation cannot override a known change or a corporate requirement. Existing published files remain unchanged.
+
+The built-in `dpm-demo-release-v1` policy requires `orders/orders` to keep `order@1`, and its canonical amount to remain major-currency scale `"1"`. Removing `conforms_to`, changing the reference or introducing v2 cannot disable this requirement. The positive v2 renames `total_amount` to `amount`, keeps `created_at` mapped to `placed_at`, and preserves the measurement. Invalid or noninjective canonical renames fail. Standalone conformance still allows non-demo products without a declaration.
+
+## Releases and registered consumers
+
+Published releases use annotated Git tags under `refs/tags/dpm/releases/<kind>/<namespace>/<name>/<version>`. A tag directly targets the source commit and contains a JSON `dpm-release-v1` descriptor: exact release identity, full `source_commit`, repository-relative `manifest_path`, bundle digest, bundle-relative file digests, and `canonical_registry`. For a provider with canonical dependencies, that last field freezes `{source_commit, root, tree_oid}` from the same commit. Only the canonical definitions actually referenced by the provider become historical dependencies; standalone canonical tags are not required before a provider's first release. Historical semantic comparison reads the original snapshot; current conformance separately uses the selected HEAD registry.
+
+The read-only checker returns `candidate_releases` descriptors after a successful full check. It creates no tags and changes no versions. The selected history must contain complete objects; shallow repositories, lightweight release tags, malformed descriptors, conflicting exact canonical snapshots and missing objects are rejected. This first profile limits the namespace to 1,024 releases and each descriptor to 64 KiB. It accepts unsigned JSON tag messages; signing and publisher integration remain deployment work.
+
+`--published-repo` is an explicit **local trust selection**, not evidence of a trusted remote or protected tags. The report binds the selected repository, frozen ref inventory digest, tag/commit IDs and content-validation state. Ref creation, deletion or movement during validation invalidates approval. Detecting unauthorized changes between separate runs requires trusted provenance and ref protection in the hosting platform. Never authorize release from an MR-controlled replacement repository. The removed `--release-catalog` option fails with a migration error; archive files are not an alternate authority.
+
+The consumer registry pins exact full versions, without ranges or `latest`:
+
+```yaml
+version: "1.0"
+consumers:
+  - id: reporting
+    product: orders/orders
+    version: 1.0.0
+    team: analytics
+    contact: analytics@example.com
+    criticality: critical
+```
+
+Each stable consumer ID pins one product. A version transition preserves the ID and product; deleting a previous registration is not a supported migration. Every pin resolves through published history, never a proposed candidate. Reports contain both commit revisions, registry digests, resolved bundle digests and old/new pins. Historical source commit/path and contents are fixed by the descriptor; the working path may move independently.
+
+Full checks need an explicitly selected published repository and consumer registrations in both snapshots. A selected complete repository with no reserved release tags is known empty history; omitting the repository is unknown history. A missing consumer file is unknown, not empty. Establish explicit `consumers: []` before the first release. Confirmations describe published predecessor field names and types, even when v2 renames them; an unresolvable old/new measurement correspondence is rejected.
+
+Missing registration means unknown dependencies. An explicit empty registry means
+no **registered** consumers, while actual runtime consumers remain unknown. A
+first product release may proceed with known consumer registries in both snapshots
+and no pins for that product; no fictitious consumer is required. All other release
+checks still apply. Missing history and loss of existing pins remain errors. Later
+changes still require the product's registered consumer context.
+
+The release result keeps all-major `consumers.registered` / `base` for the migration
+overview and separate `branch_registered` / `branch_base` for the affected major.
+`analyze-impact` uses the branch lists for notifications. Its risk may remain
+`unknown` with an explicitly empty branch list, including a permitted first release:
+`passed` concerns the declared registry, not discovery of runtime consumers.
+`context_sufficient` records whether the product-context requirement was met.
+Canonical impact is computed only for exact referenced entity majors. When a product
+and its canonical dependency both change, the assessment retains its own
+`minimum_bump` and adds `canonical_entities`, `canonical_minimum_bump` and individual
+`canonical_changes`; the canonical level is not an automatic provider version bump.
+For dependency-only assessments, `change_type: canonical_dependency_changed` identifies
+the source of `minimum_bump`.
+
+`lineage.downstream` does not substitute for exact pins. Registry-only transitions
+do not bump or rewrite the provider; no-op and migration reports explicitly
+distinguish their permissions.
+
+The fixtures in [demo](../demo/README.md) declare reporting on v1 and customer service on v2. They do not launch those applications. Binary compatibility tests use small synthetic records in memory, with no database access.

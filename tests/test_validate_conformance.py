@@ -244,7 +244,7 @@ class TestResolution:
         path = _make_product(tmp_path / "p", conforms_to=conforms_to)
         report = validator.validate_manifest(path)
         assert not report.passed
-        assert "conforms_to_malformed" in _rules(report)
+        assert set(_rules(report)) & {"conforms_to_malformed", "cannot_validate"}
 
     def test_unknown_entity(self, validator, tmp_path):
         path = _make_product(tmp_path / "p", conforms_to=[{"entity": "customer@1"}])

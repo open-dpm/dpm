@@ -2,12 +2,13 @@
 
 Goal: set up a GitLab repository for a business domain (for example "warehouse"), keep the
 manifests in separate directories, and connect our checks (CI/CD) from `data/dpm`. Follow the
-steps top to bottom — that's all you need. Everything is done in the GitLab web UI.
+steps below for the starter files and limited CI validation. Full release enforcement
+requires a separately configured protected gate; this include alone does not provide it.
 
 Replace `gitlab.example.com` with your GitLab host and the `data` group with your own.
 
 > You work alongside the domain's developers. The wiring below is simple and on you; the
-> manifest content (schema, rules) is filled in together with the domain team.
+> manifest content (schema, semantics, SLA) is filled in together with the domain team.
 
 ---
 
@@ -36,9 +37,18 @@ paste it, and save under the right name (drop the `-template` suffix):
 |---|---|
 | `manifest-template.yaml` | `manifests/inventory/manifest.yaml` |
 | `schema-template.avsc` | `manifests/inventory/schema.avsc` |
-| `quality_rules-template.yml` | `manifests/inventory/quality_rules.yml` |
 | `sla-template.yml` | `manifests/inventory/sla.yml` |
 | `semantics-template.yml` | `manifests/inventory/semantics.yml` |
+| `physical_layout-template.yml` | `manifests/inventory/physical_layout.yml` |
+| `runbook-template.md` | `manifests/inventory/runbook.md` |
+
+Fill the placeholders and owner/contact details in all six files. For semantics
+time references, use a real schema field such as `created_at`. If keeping the
+example `customer_email` field, set `metadata.pii: true`; otherwise remove the
+example and set PII according to the actual fields. The schema template uses the
+[supported Avro profile](avro.md); enums and UUID validation are outside it.
+Run `dpm validate manifests/inventory/manifest.yaml` and
+`dpm governance manifests/inventory/manifest.yaml` on the filled bundle.
 
 For more entities, just create more folders next to it: `manifests/shipments/`,
 `manifests/suppliers/`, and so on.
@@ -47,42 +57,17 @@ For more entities, just create more folders next to it: `manifests/shipments/`,
 
 ## Step 3. Connect our checks (CI/CD)
 
-In the repository root, create a file named **`.gitlab-ci.yml`** and paste exactly this:
+Ask the platform team to configure the domain repository with its catalogue and registry roots, a protected CI configuration, separate preview and publisher runners, and the server-side merge gate. See the [GitLab integration guide](ci-gitlab.md).
 
-```yaml
-include:
-  - project: 'data/dpm'
-    ref: v0.2.0
-    file: '/ci/gitlab/dpm-manifests.yml'
+## Step 4. Verify the project configuration
 
-variables:
-  DPM_MANIFESTS_PATH: "manifests"
-```
+The platform team verifies protection for the target branch, publication checkpoint and release tags. The MR preview reports the decision for the proposed commit. The gate checks the merge candidate against the current target before accepting it.
 
-That is all it takes for the repository to "inherit" our CI/CD: on every change GitLab runs the
-DPM checks automatically. Nothing else to edit here.
+## Step 5. Propose a contract change
 
-- `ref: v0.2.0` pins the domain to a DPM version. Bump it only deliberately, when a new version
-  is out and you are ready to move.
-
----
-
-## Step 4. (Optional) Block merges with failing checks
-
-`data/warehouse` → **Settings → Merge requests** → enable **"Pipelines must succeed"**. Then a
-change cannot be merged while the checks are red. Recommended, not required.
-
----
-
-## Step 5. How the work goes from here
-
-1. Every manifest change is made on a **separate branch** and opened as a **Merge Request**.
-2. GitLab runs the checks automatically. At the bottom of the MR: a **green check** = all good,
-   a **red cross** = there are errors.
-3. If red — open the failed job, read the message, match it against the cheat sheet below, fix.
-4. If green — the change can be merged.
-
----
+1. Edit the working major on a separate Git branch and open a merge request.
+2. Open the DPM preview job and inspect its report. When a compatible change requires a version bump, confirm the suggested version in the manifest and let CI run again.
+3. For an incompatible change, propose a separate major and keep the previous one available. After an accepted merge the protected publisher records the accepted version in Git.
 
 ## Step 6. "Why is the check red" cheat sheet
 
@@ -94,11 +79,11 @@ change cannot be merged while the checks are red. Recommended, not required.
 | `pii_conflict` | `pii: false`, but a schema field is marked `"pii": true` | make them agree: either `pii: true`, or remove the field flag |
 | `Schema file not found` | the path to `schema.avsc` is wrong | check the file name/location |
 | `version … does not match SemVer` | version is not like `1.0.0` | fix `manifest_version` |
-| `Breaking changes require MAJOR version bump` | a breaking change (field removed/renamed/retyped) | bump MAJOR **and** follow the deprecation process — see Step 7 |
+| `Breaking changes require MAJOR version bump` | a breaking change (field removed/renamed/retyped) | create a separate supported major and follow the migration process — see Step 7 |
 | `changelog …` | no changelog entry | add an entry to the manifest's `changelog` |
 | `conformance_missing_attribute` | a canonical entity you declared requires an attribute your schema lacks | add the field, or map it with `rename` (see Step 9) |
 | `conformance_type_mismatch` / `conformance_nullable_attribute` | the field exists but its type is incompatible or nullable for a mandatory attribute | fix the field type / make it non-nullable |
-| `conforms_to_unresolved_version` | the entity version you pinned was retired (sunset) | migrate to the current major of that entity |
+| `conforms_to_unresolved_version` | the selected registry cannot resolve this entity major | verify the registry, entity name and major, then agree on a migration if needed |
 | `No manifests found` | manifests are not under `manifests/` | move them into `manifests/<entity>/` |
 
 ---
@@ -107,9 +92,16 @@ change cannot be merged while the checks are red. Recommended, not required.
 
 `manifest_version` is `MAJOR.MINOR.PATCH`:
 - removed/renamed a field, changed a type → bump **MAJOR** (`2.1.0` → `3.0.0`);
-- added an optional field → bump **MINOR** (`2.1.0` → `2.2.0`);
-- fixed a description/rule/SLA → bump **PATCH** (`2.1.0` → `2.1.1`).
+- added a nullable field with a supported default, compatible in both Avro directions → bump **MINOR** (`2.1.0` → `2.2.0`);
+- clarified descriptions, SLA comments or explicitly allowed descriptive strings → **PATCH** (`2.1.0` → `2.1.1`);
+- strengthened a supported SLA promise → **MINOR**;
+- weakened or removed a supported SLA promise → a separate **MAJOR**, preserving the old branch.
 And add a short entry to the manifest's `changelog`.
+
+Automatic SLA comparison currently covers maximum data age, availability target
+and production-data retention duration. Changes to other conditions, or ambiguous
+calendar durations, are refused for automatic validation. See the exact
+[SLA profile and limits](release-policy.md#declared-sla-changes).
 
 **A MAJOR change is special — it is not just a bigger number.** A breaking change must not
 break live consumers without warning. You publish the new version **side by side** with the
@@ -124,7 +116,7 @@ old one and run a managed migration before the old one is retired. The migration
 (publisher)**, not by you — you carry it (and the rest of the `deprecation` section) into the
 work, you don't invent it.
 
-1. **Publish the new version side by side** with the old one. In the old contract set
+1. **Publish the new version side by side** with the old one. Create a new working major, set its `manifest_version`, and add a top-level `predecessor` with the same product and its exact previously published version. Keep the old directory supported. To announce deprecation, set
    `status: deprecated`, `deprecation.successor` → the new version, and a `migration_guide`.
 2. **Build the consumer list:** critical/known ones from the contract (`lineage.downstream`);
    the rest (the "long tail") from your access/policy layer (e.g. OPA) and/or from old-version
@@ -137,10 +129,7 @@ work, you don't invent it.
 6. **If a critical consumer cannot migrate by `sunset_date`** — this is the conflict you
    resolve: go to the publisher and agree to **extend** the support window. Do not cut off a
    critical consumer just to hit a date.
-7. **At `sunset_date`** (including any agreed extensions): retire the old version —
-   `status: retired`, stop the old pipeline — **even if some non-critical consumers have not
-   migrated.** They were notified and given the window; non-critical consumers do not extend
-   the deadline.
+7. At the agreed review date, record the remaining consumers and the owner's decision to extend support or retire the service. DPM does not discover live connections or automatically retire a major.
 
 ## Step 9. (Optional) Declare conformance to a canonical model
 
@@ -171,5 +160,5 @@ sunset): `data/dpm` → `docs/canonical-model.md`.
 
 ## One-line summary
 
-Create `data/<domain>` → add `manifests/<entity>/` from the templates → add `.gitlab-ci.yml`
-(it pulls in our CI) → work through MRs; a green pipeline means it can be merged.
+Create `data/<domain>` → fill the complete `manifests/<entity>/` bundle → run local
+checks → review through MRs under the project's protected release process. The protected publisher records accepted versions after merge.

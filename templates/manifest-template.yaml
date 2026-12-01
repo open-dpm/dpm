@@ -3,18 +3,19 @@
 # ===============================================================================
 #
 # This template defines the structure of a data manifest. A data manifest is a
-# machine-readable specification that describes the data schema, quality rules,
+# machine-readable specification that describes the data schema,
 # service level agreements (SLAs), owners, and data lineage.
 #
 # USAGE:
-#   1. Copy this template to examples/{namespace}/{entity}/manifest.yaml
+#   1. Copy this template to manifests/{entity}/manifest.yaml
 #   2. Replace all {placeholder} values with real data
-#   3. Create the companion files: schema.avsc, semantics.yml, quality_rules.yml, sla.yml, runbook.md
-#   4. Create CODEOWNERS with GitLab handles (@username or @group) — the MR cannot be merged without their approval
+#   3. Copy and fill schema.avsc, semantics.yml, sla.yml, physical_layout.yml, runbook.md
+#   4. Configure required checks/approvals in your Git platform; CODEOWNERS alone is not a merge gate
 #   5. Submit a merge request for governance review
 #
 # VALIDATION:
-#   dpm validate examples/{namespace}/{entity}/
+#   dpm validate manifests/{entity}/manifest.yaml
+#   dpm governance manifests/{entity}/manifest.yaml
 #
 # ===============================================================================
 
@@ -27,14 +28,16 @@
 spec_version: "1.0.0"
 
 # Manifest version — follows Semantic Versioning (https://semver.org/)
-# MAJOR: Breaking changes (removing a field, changing a type, removing an enum).
+# MAJOR: Breaking changes (removing a field or an incompatible type change).
 #        A MAJOR change is published as a new version that runs alongside the old one;
 #        deprecate and retire the previous version only after consumers have migrated
 #        (see the deprecation section below and the runbook).
-# MINOR: Backward-compatible additions (new nullable field, new enum value)
+# MINOR: Backward-compatible additions (new nullable field with a valid default)
 # PATCH: Documentation or metadata changes only
 #
-# IMPORTANT: The CI pipeline requires the version to be bumped on schema changes
+# The supported starter profile uses primitive fields, nullable unions and timestamp-millis.
+# Enum and UUID validation are outside this profile.
+# Release checks require the version to be bumped on meaningful contract changes.
 # Use: dpm suggest-version to get a version recommendation
 manifest_version: "1.0.0"
 
@@ -203,8 +206,8 @@ schema:
   file: "./schema.avsc"
 
   # REQUIRED: Serialization format
-  # Allowed values: avro | json | protobuf | parquet
-  # Avro is the default format, recommended for Kafka
+  # Supported serialization format: avro
+  # See docs/avro.md for the supported Avro profile.
   format: "avro"
 
 # -------------------------------------------------------------------------------
@@ -216,26 +219,6 @@ schema:
 semantics:
   # REQUIRED: Relative path to the business semantics file
   file: "./semantics.yml"
-
-# -------------------------------------------------------------------------------
-# QUALITY RULES REFERENCE (Required)
-# -------------------------------------------------------------------------------
-# Reference to the data quality rules that validate each record.
-# Records that fail rules with severity "error" are routed to the DLQ.
-
-quality_rules:
-  # REQUIRED: Relative path to the quality rules file
-  file: "./quality_rules.yml"
-
-  # OPTIONAL: Enable/disable quality validation
-  # Set to false to temporarily disable (not recommended for production)
-  enabled: true
-
-  # OPTIONAL: Validation mode
-  # Allowed values: strict | permissive
-  # strict: All rules are applied
-  # permissive: Only rules with severity=error are applied
-  # mode: "strict"
 
 # -------------------------------------------------------------------------------
 # SLA REFERENCE (Required)
@@ -372,7 +355,7 @@ changelog:
   #       description: "Added discount_code field (nullable)"
   #       fields: ["discount_code"]
   #     - type: "added"
-  #       description: "Added quality rule for discount validation"
+  #       description: "Clarified the discount field definition"
   #   breaking: false
   #   jira: "DATA-123"
 
@@ -382,7 +365,7 @@ changelog:
   #   author: "developer@example.com"
   #   changes:
   #     - type: "changed"
-  #       description: "Changed status field type from string to enum"
+  #       description: "Changed the status field from a string to an integer code"
   #       fields: ["status"]
   #       migration_required: true
   #     - type: "removed"

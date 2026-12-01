@@ -1,0 +1,5 @@
+# Separate, offline extension of the already accepted local runner image.
+# The controller records and verifies its local base image ID before building.
+FROM dpm-local-runner:18.2.2
+COPY . /opt/dpm-kit/
+RUN python3 -I -S -B /opt/dpm-kit/install-runtime.py

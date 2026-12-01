@@ -39,10 +39,6 @@ schema:
 semantics:
   file: "./semantics.yml"
 
-quality_rules:
-  file: "./quality_rules.yml"
-  enabled: true
-
 sla:
   file: "./sla.yml"
 

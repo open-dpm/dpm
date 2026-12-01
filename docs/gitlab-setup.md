@@ -68,83 +68,16 @@ Domains can now reference `ref: v0.3.0` in their CI.
 
 ---
 
-## Part 4. Let domains install the tool from your GitLab (once)
+## Part 4. Use the mirrored release
 
-So domain repositories install DPM from your GitLab instead of GitHub, set a group-level
-variable:
+For local checks with a GitLab mirror, install a specific tag in a Python virtual environment:
 
-1. The `data` group → **Settings → CI/CD → Variables → Add variable**.
-2. **Key:** `DPM_PKG`
-3. **Value:** `dpm @ git+https://gitlab.example.com/data/dpm.git@v0.2.0`
-   (use the current tag; update it when you move to a new version)
-4. Flags:
-   - **Mask variable** — leave **off**. Masking forbids whitespace, and this value contains
-     spaces (`dpm @ git+...`); it is not a secret, so there is nothing to mask.
-   - **Protect variable** — leave **off**. If protected, the variable is absent in
-     merge-request and feature-branch pipelines (where validation runs) and `pip install` would
-     get an empty value.
-   - **Expand variable reference** — leave **unticked**; the value has no `$`, so it makes no
-     difference either way.
+```sh
+python -m pip install "dpm @ git+https://gitlab.example.com/data/dpm.git@v0.3.0"
+```
 
-   In short: **tick neither flag**, then Save.
+The project also publishes a CLI image at `ghcr.io/open-dpm/dpm:0.3.0`. A mirror with its own GitLab Container Registry can protect its release tag pattern and run the repository's `build:image` tag pipeline to build `$CI_REGISTRY_IMAGE:v0.3.0`. Importing an existing tag alone does not run the job.
 
-> If you really want a maskable value, use the bare URL form without spaces —
-> `git+https://gitlab.example.com/data/dpm.git@v0.2.0` — `pip install` accepts it just as well.
+## Part 5. Enable release checks in a domain repository
 
-Every domain inside the `data` group that includes our CI template will now install the tool
-from your GitLab automatically.
-
----
-
-## Part 5. Faster CI with a prebuilt image (optional)
-
-Installing DPM with `pip` on every pipeline is fine for a few repositories. With many domains and
-frequent merge requests it adds up. A **prebuilt image** that already contains DPM removes the
-install step entirely — the job just pulls the image and runs `dpm`.
-
-Pick one of:
-
-- **Public image (simplest).** Set a group-level variable `DPM_IMAGE = ghcr.io/open-dpm/dpm:0.1.0`
-  (the GHCR tag has **no** `v` prefix).
-- **Your own image (recommended inside the company).** The `build:image` job in the mirror's
-  `.gitlab-ci.yml` builds the `Dockerfile` with kaniko and pushes it to your GitLab Container
-  Registry as `registry.gitlab.example.com/data/dpm:<git-tag>` + `:latest`. Then set the group
-  variable `DPM_IMAGE = registry.gitlab.example.com/data/dpm:v0.1.0` — the GitLab image tag is the
-  **git tag itself**, i.e. **with** the `v` (kaniko uses `$CI_COMMIT_TAG`).
-
-**How the build is triggered.** `build:image` runs only in a **tag pipeline** (`rules: if: $CI_COMMIT_TAG`):
-
-- **A tag that came in via import** (e.g. `v0.1.0`) already exists and never ran a pipeline — and you
-  cannot re-create it. Build it once **manually**: `data/dpm` → **Build → Pipelines → Run pipeline** →
-  in *Run for*, pick the **tag** `v0.1.0` → **Run**. That tag pipeline sets `CI_COMMIT_TAG`, so
-  `build:image` runs and pushes `…/dpm:v0.1.0` + `:latest`.
-- **New versions** synced later (Part 2, `git push origin main --tags`) push a *new* tag, which
-  triggers the tag pipeline **automatically** — the image builds with no manual step.
-
-**No variables to fill in.** `CI_REGISTRY`, `CI_REGISTRY_IMAGE`, `CI_REGISTRY_USER` and
-`CI_REGISTRY_PASSWORD` are **GitLab-predefined** — GitLab injects them per job; you do not set them.
-You only need the project's **Container Registry enabled** (`data/dpm` → **Settings → General →
-Visibility, project features, permissions → Container Registry** = on) and a registry configured on
-the GitLab instance. If the instance has no registry, push to Harbor instead (see the note below).
-
-Set `DPM_IMAGE` with the same flags as `DPM_PKG` — **Mask off, Protect off**. Domains need no
-changes: the CI template uses the image when `DPM_IMAGE` is set and skips `pip install`.
-
-> The image is built with **kaniko** — no Docker daemon and no privileged mode — so it runs on
-> locked-down shared runners where docker-in-docker is forbidden.
->
-> Two adjustments for restricted setups: if your runners cannot reach `gcr.io`, set
-> `KANIKO_IMAGE` to a mirror of kaniko (in Harbor or your GitLab); if you push to **Harbor**
-> instead of the GitLab registry, change the `--destination` in `build:image` and supply Harbor's
-> credentials.
-
----
-
-## Cheat sheet
-
-- First time: **Import by URL** → `data/dpm`.
-- Update: `git pull --ff-only upstream main --tags` → `git push origin main --tags`.
-- Versioning for domains: a GitLab Release from the tag + the `DPM_PKG` group variable.
-- Faster CI: build/pull a DPM image and set the `DPM_IMAGE` group variable (skips `pip install`).
-  Own image: enable the Container Registry, then **Run pipeline** on the existing tag once (new
-  synced tags build automatically); use the tag **with** the `v` for the GitLab image.
+The platform team installs the gate, pins the reviewed CI configuration to a commit in a separately controlled project, and assigns separate runners for MR checks and protected publication. See the [GitLab integration guide](ci-gitlab.md) for the setup and scope. Domain authors then propose contract changes through merge requests.

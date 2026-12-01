@@ -35,7 +35,8 @@ canonical/
 ```
 
 The entity's **mandatory attributes are the non-nullable fields** of its
-`schema.avsc`. Nullable / defaulted fields are optional. See
+`schema.avsc`. A field is optional only when its Avro type includes `null`;
+a default or `required: false` alone does not make it optional. See
 `templates/canonical-entity-template/`.
 
 ## Declaring conformance
@@ -68,20 +69,9 @@ no `conforms_to` is outside the EDM and is ignored.
 
 ## Evolving an entity
 
-Standard SemVer:
+A compatible optional attribute must have a supported default and remain readable in both directions. Confirm its MINOR version in the working major. An editorial description change can use PATCH.
 
-- **MINOR** — add an *optional* attribute, or clarify a definition. Conformers
-  are unaffected.
-- **MAJOR** — add a *mandatory* attribute, remove/rename one, or tighten a type.
-  This is breaking. Create a new `vN/` directory, mark the previous version
-  `status: deprecated` with a `sunset_date`, and let conformers migrate within
-  the window. At sunset, delete the old `vN-1/` directory — any product still
-  pinned to it then fails to resolve and goes red.
-
-The softness comes from the coexistence window, not from versioning tricks. (If
-you want an even gentler rollout of a future-mandatory attribute, the
-expand-and-contract pattern works: ship it optional first (minor), let products
-adopt it, then promote it to mandatory in a later major.)
+For a breaking change, create a separate `vN/` directory with the new major version. Add a top-level `predecessor` referencing the exact published lower version of the same entity, for example `predecessor: {product: canonical/order, version: 1.0.0}` when that is the published identity. Keep the old directory available while conformers migrate. The owner coordinates retirement outside the automated release workflow, which rejects branch removal and retirement.
 
 ### Who still needs to migrate?
 
@@ -101,13 +91,4 @@ product with its owner contact.
 
 ## CI wiring (GitLab)
 
-The reusable template `ci/gitlab/dpm-manifests.yml` includes an optional
-`dpm:conformance` job. Set, as group-level CI/CD variables:
-
-- `DPM_CANONICAL_REPO_URL` — `host/path` of the canonical repo (no scheme). The
-  job clones it read-only with `$CI_JOB_TOKEN`; add your group to the canonical
-  repo's CI **job token allowlist** (Settings → CI/CD → Token Access), so no
-  stored token is needed. Leave empty to skip the conformance job.
-
-The canonical repo is pulled at its latest state and `conforms_to` pins the
-major, so a sunset (removed `vN/`) turns laggards red automatically.
+The protected release check validates declared canonical requirements against the registry selected by the platform configuration. Configure the registry root and the trusted CI project as described in the [GitLab integration guide](ci-gitlab.md).

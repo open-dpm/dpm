@@ -10,10 +10,11 @@
 #   canonical/<entity>/v1/{manifest.yaml,schema.avsc}
 #   canonical/<entity>/v2/{manifest.yaml,schema.avsc}
 #
-# Mandatory attributes are the NON-NULLABLE fields of schema.avsc. Adding an
-# optional (nullable) attribute is a MINOR bump; adding a mandatory attribute
-# is a breaking MAJOR bump (create a new vN/ directory, deprecate the old one
-# with a sunset_date, and let conformers migrate within the window).
+# A nullable addition with a supported default and compatibility in both
+# Avro directions can be MINOR. A mandatory addition requires a separate
+# major. In the new major, declare the exact published predecessor, e.g.
+# predecessor: {product: canonical/order, version: "1.0.0"}
+# Keep the previous directory available throughout migration.
 
 kind: "canonical_entity"
 
@@ -49,7 +50,7 @@ schema:
 # Deprecation block — fill in when this major version is superseded.
 # deprecation:
 #   deprecated_at: "{YYYY-MM-DD}"
-#   sunset_date: "{YYYY-MM-DD}"   # after this date the vN/ directory is removed
+#   sunset_date: "{YYYY-MM-DD}"   # owner reviews remaining consumers and the support window
 #   successor: "{entity_name}@2"
 #   migration_guide: "./MIGRATION.md"
 
