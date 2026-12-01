@@ -40,6 +40,6 @@ unchanged. Constraints use simple exact pins; markers, extras and URLs are rejec
 After checking out your contract repository, add these job steps to install the released CLI and validate the `manifests/` directory. This example checks the manifest files. Protected contract publication is available through the [self-managed GitLab integration](ci-gitlab.md).
 
 ```yaml
-- run: pip install "dpm @ git+https://github.com/open-dpm/dpm.git@v0.3.0"
+- run: pip install "dpm @ git+https://github.com/open-dpm/dpm.git@v0.3.1"
 - run: dpm validate --all --base-path manifests
 ```

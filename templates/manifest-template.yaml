@@ -241,7 +241,7 @@ physical_layout:
   file: "./physical_layout.yml"
 
 # -------------------------------------------------------------------------------
-# RUNBOOK REFERENCE (Required)
+# RUNBOOK REFERENCE (Required for critical or tier-1 products)
 # -------------------------------------------------------------------------------
 # Reference to the operational runbook for incident response and diagnostics.
 

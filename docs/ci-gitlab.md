@@ -1,69 +1,32 @@
-# GitLab: проверка и публикация контрактов
+# Check and publish data contracts in GitLab
 
-Локальная приёмка integration-4 пройдена на новом установленном комплекте:
-GitLab18.2.2CE/Runner18.2.2 ARM64, GitHTTP и web merges. Старый архивный demo kit сохранён отдельно.
-GitHub/Bitbucket adapters пока не реализованы.
+A domain team edits the current contract in Git. GitLab shows whether the change can ship and, for supported changes, which version it needs. The platform team sets up the checks once per repository. [Who does what](roles.md)
 
-## Работа автора
+## Propose a change
 
-1. Измените контракт в `contracts/orders/v1/`. DPM рекомендует PATCH/MINOR;
-   автор подтверждает номер до merge. Архивные копии файлов не нужны.
-2. Откройте MR. Проверяется весь контракт: схема, семантика, SLA, физические
-   ресурсы, canonical references и consumer pins. Проверка запускается и при
-   изменении только ресурса с произвольным разрешённым именем.
-3. При merge сервер заново проверяет фактический кандидат и текущую историю.
-   Старый зелёный pipeline не заменяет эту проверку.
-4. Отдельная задача публикует точный merge-коммит: annotated release tags и
-   запись журнала `dpm-published` одним `git push --atomic`. Это метаданные Git,
-   без нового каталога с копиями контракта.
+1. Edit the contract in its working directory, for example `contracts/orders/v1/`. For a compatible change, confirm the suggested PATCH or MINOR version in the manifest. Past releases are already recorded in Git.
+2. Open a merge request (MR). The preview checks the schema, semantics, SLA, declared physical resources, canonical references and registered consumer versions. Editing only a referenced resource also triggers the check, including resources with custom filenames.
+3. At merge, the server checks the actual candidate against the current published history. This catches changes made since the preview passed.
+4. After an accepted merge, a separate job publishes the exact merge commit. A single `git push --atomic` writes the annotated release tags and the `dpm-published` journal entry together. Consumers can then register the new version.
 
-До завершения публикации новый exact pin недоступен, следующий merge закрыт.
-При временном сбое повторите задачу публикации того же коммита: новый номер
-не нужен. Частичный/повреждённый inventory даёт отказ и требует оператора,
-а не автоматического обхода защиты. Несовместимое изменение внутри v1
-запрещено; создайте отдельную v2, сохранив поддерживаемую v1.
+Until publication finishes, the next merge is blocked. After a transient failure, retry publication of the same commit. If the release inventory is incomplete or corrupt, the job stops and the platform operator investigates. For an incompatible change, keep v1 available and propose a separate v2 that meets the applicable canonical requirements.
 
-## Подключение платформой
+## Platform setup for the reference integration
 
-[`ci/gitlab/dpm-manifests.yml`](../ci/gitlab/dpm-manifests.yml) — установочный
-шаблон. Платформа подставляет literal runtime ID, SHA256 публичного конфига и
-два runner tag. Полученные байты сохраняются во внешнем доверенном проекте;
-в клиентском проекте CI config path закрепляется за полным SHA этого commit:
+The protected workflow was tested on the reference installation. For a first evaluation, [run the standalone demo](../demo/README.md) on a fresh checkout. For a hosted pilot, the platform team must adapt and test the integration on its own GitLab instance. The [kit guide](../dev/gitlab-local/README.md) covers building the runtime. The settings below describe the reference setup. Site-specific installation, recovery and rollout procedures belong to the platform team.
+
+- Fill in the runtime ID, public configuration SHA-256 and two runner tags in the [CI template](../ci/gitlab/dpm-manifests.yml). Save that configuration in a separate trusted project. Set the domain project's CI configuration path to the full commit SHA of the reviewed configuration, as shown below.
+- Install the root-owned offline runtime and the repository's pre-receive hook. Bind the check to the intended project, origin, catalogue and registry roots, bootstrap state and checker. Protect `main`, `dpm-published` and the reserved `dpm/*` tags. An ordinary Developer must be unable to update these refs directly or replace the CI configuration.
+- Set the minimum role for pipeline variables to `no_one_allowed`. Skipping the pipeline cannot satisfy the check. A copy of the template in the domain repository can help readers follow the setup. Enforcement depends on the platform-controlled configuration. The job uses the installed checker and ignores author-supplied `DPM_*` overrides.
+- Assign separate project-locked runners to preview and publication. Protect the publisher runner and expose its service token only to the protected job on `main`. Both jobs read a fresh, complete bare Git snapshot. They require neither a Docker socket nor a checkout and do not execute author code, hooks, filters or submodules. The publisher recomputes its own plan from the snapshot.
+- Bootstrap with an explicit consumer registry (`version: "1.0"`, `consumers: []`), an empty release inventory and a pinned initial journal entry. A missing journal blocks the check. Importing earlier archived releases requires a separate migration.
 
 ```text
-.gitlab-ci.yml@trusted/dpm-checks:<полный SHA проверенного commit>
+.gitlab-ci.yml@trusted/dpm-checks:<full-reviewed-commit-sha>
 ```
 
-Клиент может хранить такую же копию для наглядности. Авторский include или
-копия сами по себе не обеспечивают обязательность проверки. Конфигурация
-изменяется через платформу; checker не выбирается авторскими `DPM_*` variables.
-Установка пакета с `@main` при запуске задачи отсутствует.
+## What has been tested
 
-Платформа также устанавливает root-owned offline runtime и per-repository
-pre-receive hook, задаёт точный project/origin/roots/bootstrap/checker binding,
-защищает `main`, `dpm-published` и reserved `dpm/*` tags. Обычный Developer
-не может менять эти refs напрямую или подменять CI config. Pipeline-variable
-слоты закрываются (`no_one_allowed`), skipped pipeline не считается успешным.
+The reference installation used self-managed GitLab CE and Runner 18.2.2 on ARM64, with Git over HTTP and merges through the web interface. The local tests covered permissions, authenticated actor identity, the fresh merge check, atomic rollback, restart and retry. Live SSH, migration of archived releases and production rollout require separate validation. The protected merge and publication integration described here is available for GitLab. GitHub and Bitbucket would each need their own adapter.
 
-Preview и publisher используют отдельные project-locked runners, без Docker
-socket и авторского кода. Publisher runner защищён; его отдельный service token
-доступен только protected main job. Оба исполнителя читают свежий bare snapshot:
-без checkout, авторского Python, hooks, filters, submodules или shallow history.
-Publisher заново строит полный план; MR artifacts не дают ему полномочий.
-
-Первый bootstrap явно содержит `version: "1.0", consumers: []`, пустой release
-inventory и закреплённую начальную запись журнала. Отсутствующий журнал не
-трактуется как пустая история. Перенос старых архивных выпусков не автоматизирован.
-
-## Границы доказательств
-
-Проверенный stand — отдельный проект в локальном GitLab18.2.2CE/Runner18.2.2,
-без домашнего Proxmox/VPN. ACL, authenticated actor, atomic rollback,
-fresh merge check, restart и retry проверены на установленном комплекте.
-SSH profile настроен, live SSH-проверка не выполнялась. Production rollout и
-миграция прежних архивных выпусков в эту приёмку не входят.
-Проверки адаптера и границы локального стенда описаны в [руководстве](../dev/gitlab-local/README.md).
-
-Собственная [`.gitlab-ci.yml`](../.gitlab-ci.yml) репозитория DPM — developer
-pipeline, не клиентская установка. Его advisory version job без настроенной
-trusted published history не является release enforcement.
+The DPM repository's own [developer pipeline](../.gitlab-ci.yml) runs project checks. Its advisory version job has no trusted published history in the default configuration and cannot provide a publication-backed version suggestion. For release decisions, configure the protected gate and trusted history described above.

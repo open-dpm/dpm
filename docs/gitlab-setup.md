@@ -27,7 +27,7 @@ GitLab copies the whole repository, branches and tags. It is now available at
 
 ## Part 2. Pull new versions from GitHub
 
-When a new DPM release appears on GitHub (e.g. `v0.3.0`), bring it into GitLab. Run this from
+When a new DPM release appears on GitHub (e.g. `v0.3.1`), bring it into GitLab. Run this from
 any machine with `git` installed.
 
 **Set up once** — clone *your* GitLab repo and add GitHub as the upstream source:
@@ -60,11 +60,11 @@ That's it — `data/dpm` now has the new commits and tags.
 So domains can pin to a specific version, create a Release in GitLab:
 
 1. `data/dpm` → **Deploy → Releases → New release**.
-2. **Tag name:** pick an already-synced tag, e.g. `v0.3.0`.
+2. **Tag name:** pick an already-synced tag, e.g. `v0.3.1`.
 3. Title = the same version; copy the notes from `CHANGELOG.md`.
 4. **Create release**.
 
-Domains can now reference `ref: v0.3.0` in their CI.
+Domains can now reference `ref: v0.3.1` in their CI.
 
 ---
 
@@ -73,10 +73,10 @@ Domains can now reference `ref: v0.3.0` in their CI.
 For local checks with a GitLab mirror, install a specific tag in a Python virtual environment:
 
 ```sh
-python -m pip install "dpm @ git+https://gitlab.example.com/data/dpm.git@v0.3.0"
+python -m pip install "dpm @ git+https://gitlab.example.com/data/dpm.git@v0.3.1"
 ```
 
-The project also publishes a CLI image at `ghcr.io/open-dpm/dpm:0.3.0`. A mirror with its own GitLab Container Registry can protect its release tag pattern and run the repository's `build:image` tag pipeline to build `$CI_REGISTRY_IMAGE:v0.3.0`. Importing an existing tag alone does not run the job.
+The project also publishes a CLI image at `ghcr.io/open-dpm/dpm:0.3.1`. A mirror with its own GitLab Container Registry can protect its release tag pattern and run the repository's `build:image` tag pipeline to build `$CI_REGISTRY_IMAGE:v0.3.1`. Importing an existing tag alone does not run the job.
 
 ## Part 5. Enable release checks in a domain repository
 

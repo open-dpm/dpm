@@ -4,6 +4,18 @@ All notable changes to this project are documented in this file.
 
 ## [Unreleased]
 
+## [0.3.1] - 2026-12-01
+
+### Changed
+
+- The GitLab integration guide, orders presenter guide, generated demo report and slides are now available in English.
+- The two GitLab demos have English narration and on-screen explanations. The [presenter guide](docs/demo/orders.md) links to the English and original Russian recordings.
+- A [guide to roles](docs/roles.md) follows one contract change from proposal to publication and consumer migration. The [roles](docs/ru/roles.md) and [demo](docs/ru/demo/orders.md) guides also have Russian editions.
+
+### Fixed
+
+- The optional CODEOWNERS job in the DPM developer pipeline checks changed files and their assigned reviewers in the same Git checkout, including when the command runs from a subdirectory or selects an explicit repository.
+
 ## [0.3.0] - 2026-12-01
 
 ### Added

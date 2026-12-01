@@ -2,8 +2,14 @@
 
 ## Install
 
+You need Git and Python 3.11 or newer. From a terminal, download the release and install it in a virtual environment. Keep the repository open for the examples below.
+
 ```bash
-pip install -e ".[dev]"
+git clone --branch v0.3.1 https://github.com/open-dpm/dpm.git
+cd dpm
+python3 -m venv .venv
+source .venv/bin/activate
+python -m pip install -e .
 ```
 
 ## Validate a manifest
@@ -28,7 +34,9 @@ six files from `templates/` into it:
 | `physical_layout-template.yml` | `physical_layout.yml` |
 | `runbook-template.md` | `runbook.md` |
 
-Replace the placeholders, set `manifest_version` and fill the owner/contact details.
+The six templates provide a starting point. A physical layout is optional. A runbook is required for products tagged `critical` or `tier-1`. When leaving out an optional file, remove its reference from the manifest.
+
+Replace the placeholders, set `manifest_version` and fill the owner/contact details. Agree on a reviewer. If your team uses DPM’s per-directory ownership convention, add a `CODEOWNERS` file next to the manifest with `* @your-team`, replacing the example handle. For required approvals, ask the platform team to configure the hosting platform’s approval rules.
 For time references, use a declared Avro `long` with `logicalType: timestamp-millis`, such as `created_at`, or the explicit string `"none"`.
 If you keep the example `customer_email` field, set `metadata.pii: true`; otherwise
 remove it and declare PII according to your actual fields. The starter uses the

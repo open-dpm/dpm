@@ -33,5 +33,6 @@ The bot records your signature and won't ask again. PRs cannot be merged until t
 
 - Python 3.11+
 - Type hints where practical
-- Public docs and user-facing messages in English
+- Write the primary documentation and user-facing messages in English. Keep optional translations under `docs/<language>/`. Link to the English original and identify the release the translation covers.
+- When editing a translated guide, compare both versions for who acts, what the check proves and what happens next. Check examples, units and links. If a translation falls behind, label its covered version and direct readers to the current English guide.
 - Commit messages: Conventional Commits, English, single line

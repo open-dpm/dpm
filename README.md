@@ -10,13 +10,14 @@
 
 ## Why DPM?
 
-A producer renames a column or drops a field. Overnight three dashboards and an ML pipeline break — and nobody was warned. Most data products have no contract, no versioning and no review: their meaning, ownership, SLA and interfaces live as tribal knowledge.
+Suppose the orders team starts sending amounts in kopecks. Finance still reads each number as rubles. A file can pass a schema check while the report shows 20,000 rubles for two orders worth 200. With DPM, the teams record the unit in the contract. A configured GitLab check flags a proposed change that conflicts with their shared definition before it reaches the main branch.
 
-DPM turns each data product into a **versioned contract** reviewed like code.
+| Real GitLab demo | English | Russian |
+| --- | --- | --- |
+| Add a delivery note and find the right contract version | [Watch in English](https://github.com/open-dpm/dpm/releases/download/v0.3.1/orders-mr-desktop-en.mp4) | [Watch in Russian](https://github.com/open-dpm/dpm/releases/download/v0.3.0/orders-mr-desktop.mp4) |
+| See why reporting could turn 200 rubles into 20,000 | [Watch in English](https://github.com/open-dpm/dpm/releases/download/v0.3.1/orders-rubles-kopecks-en.mp4) | [Watch in Russian](https://github.com/open-dpm/dpm/releases/download/v0.3.0/orders-rubles-kopecks.mp4) |
 
-The [orders demo and presenter guide](docs/demo/orders.md) follows a real GitLab merge request through a failed DPM job, a version correction and a successful job. A separate example shows what two Avro consumers read.
-
-Watch the two narrated GitLab demos in Russian: [Adding a field and correcting the version (2:42)](https://github.com/open-dpm/dpm/releases/download/v0.3.0/orders-mr-desktop.mp4) · [Why 200 ₽ could become 20,000 ₽ (2:01)](https://github.com/open-dpm/dpm/releases/download/v0.3.0/orders-rubles-kopecks.mp4).
+For a pilot, pick one change to a field and invite a team that reads it. [See who does what](docs/roles.md), [try the orders demo](docs/demo/orders.md) or [discuss your use case with the project](https://t.me/opendpm).
 
 ## A breaking change — with and without DPM
 
@@ -233,7 +234,7 @@ for template in templates/*-template.*; do
 done
 ```
 
-Fill the placeholders and owner details in the six copied files, then run `dpm validate examples/my_domain/my_product/manifest.yaml`. The [getting-started guide](docs/getting-started.md) lists the required values.
+Fill the placeholders and owner details in the six copied files, then run `dpm validate examples/my_domain/my_product/manifest.yaml`. For per-directory review, add a `CODEOWNERS` file beside the manifest and replace the [template’s](templates/CODEOWNERS) example team with the actual reviewer. Configure required approvals on your Git host. See the [getting-started guide](docs/getting-started.md) for the required values.
 
 ## DPM vs data contracts (ODCS)
 

@@ -1,8 +1,6 @@
 # Data Governance Specification
 
-This document describes the governance model DPM enforces for data products. It is
-the human-readable companion to the validators in `src/dpm/validators/`: every rule
-below is checked automatically in CI.
+This guide describes the checks DPM can run on a data contract and the decisions its owner and reviewers make. For a first pilot, see [who does what when a contract changes](roles.md).
 
 ## Scope and intent
 
@@ -20,16 +18,11 @@ validates the *contract*, it does not read or modify the underlying data.
 | **Custodian** | Operates the pipeline/storage that produces the data. | Producer system in `metadata.systems`; runbook owner |
 | **Reviewer** | Approves changes to a product. | `CODEOWNERS` for the product directory |
 
-Changes to a product directory should be approved by a handle listed in that
-directory's `CODEOWNERS`. Enforcement of *who* and *how many* approvers is expected to
-come from your platform's approval rules. DPM ships an optional CODEOWNERS approval
-check (`dpm.codeowners.check_mr_approvals`, enabled with `DPM_ENFORCE_CODEOWNERS=true`)
-for setups that have no such gate — leave it off when your platform already enforces
-approvals.
+Agree on who reviews each product with the owning team. DPM examples record the reviewer handle in a per-directory `CODEOWNERS` file. Configure the hosting platform's approval rules for the required people and number of approvals. The DPM contract check evaluates the proposed files and version. A passing result alone does not record a person's approval. The DPM repository's own developer pipeline also has an optional CODEOWNERS job. The protected CI template for domain repositories relies on the Git host for required human approvals.
 
 ## The governed manifest
 
-Each product lives in its own directory with these files:
+Each product has a working directory. The starter templates include the following artifacts. A physical layout is optional. A runbook is required for products tagged `critical` or `tier-1`. All resource paths declared in the manifest must resolve.
 
 - `manifest.yaml` — index: `kind` (`data_product`, default, or `canonical_entity`),
   `spec_version`, `manifest_version`, `status`, `metadata`, references to the files below,
@@ -93,19 +86,14 @@ entity model (DMBOK Enterprise Data Model). Full workflow: [canonical-model.md](
 - **PATCH** — documentation/metadata only.
 
 `dpm breaking-changes` compares Avro schemas across a git diff and `dpm suggest-version`
-/ `check_version_bump` verify that the version bump matches the detected change. A
-breaking change without a MAJOR bump fails CI.
+/ `check_version_bump` verify that the version bump matches the detected change. The protected release check refuses a breaking change inside an existing major.
 
 ### A breaking change is a lifecycle, not an in-place edit
 
-A breaking change needs a separate working major and an exact published `predecessor`. Keep the earlier directory available. The producer and steward agree on a migration window and record the owner’s operational retirement decision outside the release gate. The current gate rejects branch deletion and a proposed retirement.
+A breaking change needs a separate working major and an exact published `predecessor`. Keep the earlier directory available. The data owner decides the migration window and eventual retirement. The producer and steward coordinate the migration and record the decision outside the release gate. The current gate rejects branch deletion and a proposed retirement.
 
 **Who has to migrate, and the deadline.** The migration window is the **data owner's** call —
-the publisher sets how long a deprecated version is supported; `sunset_date` is when that
-support ends. The contract declares the known, **critical** consumers (`lineage.downstream`,
-and `deprecation.remaining_consumers` while sunsetting); the full population is tracked
-**outside DPM**, in your access/policy layer (for example OPA — DPM does not mandate a specific
-engine).
+the owner records the planned end of support as `sunset_date`. The consumer registry records exact published versions for registered consumers. The contract also declares downstream dependencies in `lineage.downstream` and may track outstanding migrations in `deprecation.remaining_consumers`. Use access records and usage metrics to identify additional live consumers.
 
 Criticality guides migration priority. The steward and owner review outstanding consumers at the agreed deadline and record any extension, migration or retirement decision. DPM does not discover live connections or authorize automatic retirement when the critical consumers have moved.
 
@@ -115,7 +103,4 @@ the steward — see the steward guide for the procedure.
 
 ## Exceptions (waivers)
 
-If a rule must be bypassed for a specific change, the owning team and the product's
-`CODEOWNERS` agree on a waiver in the merge request description, stating the rule, the
-reason and an expiry. Waivers are visible in Git history and revisited at expiry. There
-is no silent bypass — the rule stays enforced for everyone else.
+Teams can document an exception request in the merge request, with its owner, reason and expiry. A note or reviewer approval does not override a failed DPM release check. The candidate must pass the configured gate before it can merge.
