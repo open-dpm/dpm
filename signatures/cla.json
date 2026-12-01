@@ -1,3 +1,12 @@
 {
-   "signedContributors": []
+  "signedContributors": [
+    {
+      "name": "open-dpm",
+      "id": 26404711,
+      "comment_id": 7304696293,
+      "created_at": "2026-12-01T07:57:39Z",
+      "repoId": 1283948185,
+      "pullRequestNo": 17
+    }
+  ]
 }
