@@ -14,8 +14,8 @@ Suppose the orders team starts sending amounts in kopecks. Finance still reads e
 
 | Real GitLab demo | English | Russian |
 | --- | --- | --- |
-| Add a delivery note and find the right contract version | [Watch in English](https://github.com/open-dpm/dpm/releases/download/v0.3.1/orders-mr-desktop-en.mp4) | [Watch in Russian](https://github.com/open-dpm/dpm/releases/download/v0.3.0/orders-mr-desktop.mp4) |
-| See why reporting could turn 200 rubles into 20,000 | [Watch in English](https://github.com/open-dpm/dpm/releases/download/v0.3.1/orders-rubles-kopecks-en.mp4) | [Watch in Russian](https://github.com/open-dpm/dpm/releases/download/v0.3.0/orders-rubles-kopecks.mp4) |
+| Add a delivery note and find the right contract version | [Watch in English](https://github.com/open-dpm/dpm/releases/download/v0.3.1/orders-mr-desktop-en.mp4) | [Watch in Russian](https://github.com/open-dpm/dpm/releases/download/v0.3.1/orders-mr-desktop-ru.mp4) |
+| See why reporting could turn 200 rubles into 20,000 | [Watch in English](https://github.com/open-dpm/dpm/releases/download/v0.3.1/orders-rubles-kopecks-en.mp4) | [Watch in Russian](https://github.com/open-dpm/dpm/releases/download/v0.3.1/orders-rubles-kopecks-ru.mp4) |
 
 For a pilot, pick one change to a field and invite a team that reads it. [See who does what](docs/roles.md), [try the orders demo](docs/demo/orders.md) or [discuss your use case with the project](https://t.me/opendpm).
 

@@ -83,9 +83,9 @@ To rerun the consumer examples on the demo machine, open **Build â†’ Pipelines â
 | How do we measure a pilot? | Pick one data flow and agree with its owner how long a review takes today. During the pilot, track time spent investigating changes, confirmed incompatibilities and false alarms. |
 
 [delivery-en]: https://github.com/open-dpm/dpm/releases/download/v0.3.1/orders-mr-desktop-en.mp4
-[delivery-ru]: https://github.com/open-dpm/dpm/releases/download/v0.3.0/orders-mr-desktop.mp4
+[delivery-ru]: https://github.com/open-dpm/dpm/releases/download/v0.3.1/orders-mr-desktop-ru.mp4
 [units-en]: https://github.com/open-dpm/dpm/releases/download/v0.3.1/orders-rubles-kopecks-en.mp4
-[units-ru]: https://github.com/open-dpm/dpm/releases/download/v0.3.0/orders-rubles-kopecks.mp4
+[units-ru]: https://github.com/open-dpm/dpm/releases/download/v0.3.1/orders-rubles-kopecks-ru.mp4
 [delivery-first]: http://localhost:8929/kruma/dpm-client-v4/-/commit/229b286968bd6459a242e38c0a8b42745c67b08f
 [delivery-next]: http://localhost:8929/kruma/dpm-client-v4/-/commit/5a629b3bf6f42d67536ba03720fd862a8686c4c8
 [delivery-pipelines]: http://localhost:8929/kruma/dpm-client-v4/-/merge_requests/13/pipelines

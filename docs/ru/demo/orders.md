@@ -83,9 +83,9 @@ PYTHONPATH=src python3 demo/run_orders.py /tmp/orders-demo-1
 | Как оценить пользу пилота? | Выберите один поток данных и согласуйте с владельцем, сколько времени сейчас занимает проверка изменения. В ходе пилота учитывайте время на разбор изменений, подтверждённые несовместимости и ложные срабатывания. |
 
 [delivery-en]: https://github.com/open-dpm/dpm/releases/download/v0.3.1/orders-mr-desktop-en.mp4
-[delivery-ru]: https://github.com/open-dpm/dpm/releases/download/v0.3.0/orders-mr-desktop.mp4
+[delivery-ru]: https://github.com/open-dpm/dpm/releases/download/v0.3.1/orders-mr-desktop-ru.mp4
 [units-en]: https://github.com/open-dpm/dpm/releases/download/v0.3.1/orders-rubles-kopecks-en.mp4
-[units-ru]: https://github.com/open-dpm/dpm/releases/download/v0.3.0/orders-rubles-kopecks.mp4
+[units-ru]: https://github.com/open-dpm/dpm/releases/download/v0.3.1/orders-rubles-kopecks-ru.mp4
 [delivery-first]: http://localhost:8929/kruma/dpm-client-v4/-/commit/229b286968bd6459a242e38c0a8b42745c67b08f
 [delivery-next]: http://localhost:8929/kruma/dpm-client-v4/-/commit/5a629b3bf6f42d67536ba03720fd862a8686c4c8
 [delivery-pipelines]: http://localhost:8929/kruma/dpm-client-v4/-/merge_requests/13/pipelines
