@@ -38,7 +38,7 @@ paste it, and save under the right name (drop the `-template` suffix):
 | `physical_layout-template.yml` | `manifests/inventory/physical_layout.yml` |
 | `runbook-template.md` | `manifests/inventory/runbook.md` |
 
-Fill the placeholders and owner/contact details in all six files. For semantics
+These six templates give you a complete example for a domain team. A physical layout is optional. Governance requires a runbook for products tagged `critical` or `tier-1`. Every file referenced by your manifest must exist. Fill the placeholders and owner/contact details in the files you use. Name a reviewer with the domain team. For DPM’s per-directory ownership convention, add a `CODEOWNERS` file beside the manifest containing `* @your-team` with the actual reviewer handle. The platform team configures required approvals in GitLab. For semantics
 time references, use a declared Avro `timestamp-millis` field such as `created_at`, or the explicit string `"none"`. If keeping the
 example `customer_email` field, set `metadata.pii: true`; otherwise remove the
 example and set PII according to the actual fields. The schema template uses the
@@ -63,7 +63,7 @@ The platform team verifies protection for the target branch, publication checkpo
 
 1. Edit the working major on a separate Git branch and open a merge request.
 2. Open the DPM preview job and inspect its report. When a compatible change requires a version bump, confirm the suggested version in the manifest and let CI run again.
-3. For an incompatible change, propose a separate major and keep the previous one available. After an accepted merge the protected publisher records the accepted version in Git.
+3. For an incompatible change, propose a separate major that still satisfies the applicable canonical model. Keep the previous major available. After an accepted merge the protected publisher records the accepted version in Git.
 
 ## Step 6. "Why is the check red" cheat sheet
 
@@ -75,12 +75,12 @@ The platform team verifies protection for the target branch, publication checkpo
 | `pii_conflict` | `pii: false`, but a schema field is marked `"pii": true` | make them agree: either `pii: true`, or remove the field flag |
 | `Schema file not found` | the path to `schema.avsc` is wrong | check the file name/location |
 | `version … does not match SemVer` | version is not like `1.0.0` | fix `manifest_version` |
-| `Breaking changes require MAJOR version bump` | a breaking change (field removed/renamed/retyped) | create a separate supported major and follow the migration process — see Step 7 |
+| `Breaking changes require MAJOR version bump` | a breaking change (field removed/renamed/retyped) | create a separate supported major and follow the migration process in Step 8 |
 | `changelog …` | no changelog entry | add an entry to the manifest's `changelog` |
 | `conformance_missing_attribute` | a canonical entity you declared requires an attribute your schema lacks | add the field, or map it with `rename` (see Step 9) |
 | `conformance_type_mismatch` / `conformance_nullable_attribute` | the field exists but its type is incompatible or nullable for a mandatory attribute | fix the field type / make it non-nullable |
 | `conforms_to_unresolved_version` | the selected registry cannot resolve this entity major | verify the registry, entity name and major, then agree on a migration if needed |
-| `No manifests found` | manifests are not under `manifests/` | move them into `manifests/<entity>/` |
+| `no manifests found under selected catalogue roots` | the selected directory contains no discoverable manifests | point `--base-path` at your catalogue root and check where the manifest was saved |
 
 ---
 
@@ -101,29 +101,24 @@ calendar durations, are refused for automatic validation. See the exact
 
 **A MAJOR change is special — it is not just a bigger number.** A breaking change must not
 break live consumers without warning. You publish the new version **side by side** with the
-old one and run a managed migration before the old one is retired. The migration deadline
-(`sunset_date`) is the **publisher's** decision, not yours. See Step 8 for how to run it.
+old one and run a managed migration before the old one is retired. The **data owner** sets the migration deadline (`sunset_date`). See Step 8 for how to run it.
 
 ---
 
 ## Step 8. Running a major-version migration
 
-`sunset_date` is the day the old version stops being supported. It is set by the **data owner
-(publisher)**, not by you — you carry it (and the rest of the `deprecation` section) into the
-work, you don't invent it.
+The data owner sets `sunset_date` as the planned end of support for the old version. The steward records that date in the `deprecation` section and coordinates the migration.
 
 1. **Publish the new version side by side** with the old one. Create a new working major, set its `manifest_version`, and add a top-level `predecessor` with the same product and its exact previously published version. Keep the old directory supported. To announce deprecation, set
    `status: deprecated`, `deprecation.successor` → the new version, and a `migration_guide`.
-2. **Build the consumer list:** critical/known ones from the contract (`lineage.downstream`);
-   the rest (the "long tail") from your access/policy layer (e.g. OPA) and/or from old-version
-   usage metrics.
+2. **Find the affected consumers.** Start with the consumer registry to see each registered ID, its criticality and its exact published version. Compare it with the declared downstream dependencies in `lineage.downstream`. Check access records and usage metrics with the teams to identify live consumers missing from either list.
 3. **Work consumers in priority order:** **critical first** (reach out personally, agree a plan
    and a date), then high/medium, then the non-critical tail (bulk notice + the deadline).
-4. **Notify** each consumer: what changed, the `migration_guide`, the `sunset_date`.
+4. **Coordinate the switch.** Share the change, migration guide and planned end of support with each consumer. Once the new major is published, each consumer tests its workload and proposes a separate registry change to its exact published version.
 5. **Track** progress in `deprecation.remaining_consumers` (status + target date), at least for
    the critical/known consumers.
 6. **If a critical consumer cannot migrate by `sunset_date`** — this is the conflict you
-   resolve: go to the publisher and agree to **extend** the support window. Do not cut off a
+   resolve: ask the data owner to **extend** the support window. Do not cut off a
    critical consumer just to hit a date.
 7. At the agreed review date, record the remaining consumers and the owner's decision to extend support or retire the service. DPM does not discover live connections or automatically retire a major.
 
@@ -156,5 +151,5 @@ sunset): `data/dpm` → `docs/canonical-model.md`.
 
 ## One-line summary
 
-Create `data/<domain>` → fill the complete `manifests/<entity>/` bundle → run local
+Create `data/<domain>` → fill the `manifests/<entity>/` bundle and name its reviewers → run local
 checks → review through MRs under the project's protected release process. The protected publisher records accepted versions after merge.

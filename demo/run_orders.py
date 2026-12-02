@@ -85,7 +85,7 @@ def removal(s):
     del semantics["measurements"]["total_amount"]
     yaml_file(path, semantics)
     change_version(s.v1 / "manifest.yaml", "1.0.1", "changed", "Remove total_amount")
-    decision = s.decide("remove", "Удалить обязательную сумму из v1")
+    decision = s.decide("remove", "Remove the required order amount from v1")
     refusal(decision, "requires_new_major")
     require(any(f["code"] == "conformance_missing_attribute" and "total_amount" in f["message"]
                 for c in decision["checks"] for f in c["findings"]),
@@ -109,7 +109,7 @@ def nullable(s):
             git(s.history.repo, "switch", "-qc", "minor", "main")
         json_file(s.v1 / "schema.avsc", schema)
         change_version(s.v1 / "manifest.yaml", version, "added", "Add nullable sales channel")
-        decision = s.decide(step, f"Добавить channel с версией {version}")
+        decision = s.decide(step, f"Add channel in version {version}")
         require(decision["contracts"][0]["minimum_bump"] == "minor", "expected MINOR policy")
         if step == "patch":
             refusal(decision, "insufficient_bump")
@@ -131,7 +131,7 @@ def major(s):
     dest = s.v1.parent / "v2"
     shutil.copytree(DEMO / "contracts/orders/v2", dest)
     before = ReleaseHistory(s.history.remote).evidence()["releases"]
-    decision = s.decide("release", "Опубликовать v2 с полем amount рядом с v1")
+    decision = s.decide("release", "Publish v2 with the amount field alongside v1")
     require(decision["release_allowed"] and decision["contracts"][0]["lifecycle"] == "new_major",
             "separate v2 was not released")
     require(decision["contracts"][0]["semantics"]["state"] == "preserved", "v2 meaning changed")
@@ -148,7 +148,7 @@ def major(s):
             "old reader unexpectedly accepted v2")
     reference = s.read("customer_service", "orders-v1", s.old, "1.0.0", "total_amount", "before")
     yaml_file(s.history.repo / "consumers.yml", registry(True))
-    migration = s.decide("migration", "Перевести поддержку на опубликованную v2")
+    migration = s.decide("migration", "Move customer service to the published v2")
     require(migration["transition_allowed"] and not migration["candidate_releases"], "pin move failed")
     pins = s.history.pins()
     require(pins == {"reporting": "1.0.0", "customer_service": "2.0.0"}, "unexpected pins")
@@ -166,7 +166,7 @@ def kopecks(s):
     semantics["measurements"]["total_amount"]["scale"] = "0.01"
     yaml_file(path, semantics)
     change_version(s.v1 / "manifest.yaml", "1.0.1", "changed", "Represent RUB in kopecks")
-    decision = s.decide("scale", "Передавать копейки вместо рублей внутри v1")
+    decision = s.decide("scale", "Send amounts in kopecks within v1")
     refusal(decision, "requires_new_major")
     require(any(f["code"] == "canonical_unit_mismatch" and f["check"] == "semantics"
                 for check in decision["checks"] for f in check["findings"]),

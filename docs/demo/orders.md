@@ -1,95 +1,99 @@
-# Показ DPM в GitLab
+# What happens to an order when its contract changes?
 
-Два ролика с озвучкой можно смотреть без доступа к GitLab. [Поле для пожеланий покупателя, 2:42](https://github.com/open-dpm/dpm/releases/download/v0.3.0/orders-mr-desktop.mp4) · [Рубли и копейки, 2:01](https://github.com/open-dpm/dpm/releases/download/v0.3.0/orders-rubles-kopecks.mp4).
+[Read this guide in Russian](../ru/demo/orders.md)
 
-Ссылки на MR и задачи ниже открываются только на стенде, где записано демо. Для самостоятельного повтора четырёх сценариев с тестовыми заказами см. [инструкцию запуска](../../demo/README.md).
+Customer service reads the amount on each order. Reporting reads the same orders and adds up revenue. The order team wants to change the data it sends. These two GitLab recordings show what the team learns before merging a change. You can watch both without a GitLab account.
 
-## CEO · план на 10 минут
+| Demo | What to look for | English video | Russian video |
+| --- | --- | --- | --- |
+| Add a delivery note | A compatible field still needs a new version. The author sees which one to use. | [Watch in English][delivery-en] | [Watch in Russian][delivery-ru] |
+| Send kopecks instead of rubles | Both files can be read, yet a report would turn 200 rubles into 20,000. | [Watch in English][units-en] | [Watch in Russian][units-ru] |
 
-«Из одних и тех же заказов поддержка берёт суммы для карточек, а отчётность считает выручку. Команда заказов хочет переименовать поле суммы. Как выпустить изменение, если поддержка готова перейти сегодня, а отчётность пока работает по старой схеме?»
+The GitLab merge requests (MRs) and job links below open **only on the original demo machine**. You can reproduce the four consumer scenarios on your own computer using the [demo instructions](../../demo/README.md). See also the [slides](../../sales-presentation/orders-demo/orders.pptx), [PDF](../../sales-presentation/orders-demo/orders.pdf) and [guide to roles](../roles.md).
 
-| Минуты | Что показать | Что увидит клиент |
-| --- | --- | --- |
-| 0–2 | В разделе «Удалили сумму» открыть «Что прочитала каждая программа». Начать со строк «Контроль». | В двух заказах 125,50 ₽ и 74,50 ₽. Поддержка видит обе суммы, отчётность получает 200 ₽. |
-| 2–4 | В том же разделе открыть решение DPM и строки пробы без обязательного поля. | Модель заказа требует сумму. Выпуск отклонён. Обе программы со старой схемой получают ошибку чтения тестового файла. |
-| 4–7 | В разделе «Перенесли сумму в поле amount» открыть решение для отдельной v2 и ссылку «Опубликованные версии». | Новое имя `amount` явно сопоставлено с обязательной суммой заказа. Смысл суммы сохранён. Опубликованные v1 и v2 доступны одновременно. |
-| 7–9 | В этом разделе открыть «Что прочитала каждая программа». Сравнить строки отчётности и поддержки после перевода поддержки на v2. | Отчётность на 1.0.0 по-прежнему получает 200 ₽. Поддержка на 2.0.0 видит те же 125,50 ₽ и 74,50 ₽. Каждая команда может перейти в своё время. |
-| 9–10 | Вернуться к исходному вопросу. Спросить у клиента, где у него один поток используют две команды с разным графиком релизов. | Для пилота можно выбрать знакомое изменение и проверить его на двух конкретных потребителях. |
+## Demo 1. A customer leaves a delivery note
 
-Таблицы чтения находятся в `evidence/index.html` из [артефактов задачи #35](http://localhost:8929/kruma/dpm-orders-showcase/-/jobs/35). Удаление поля и выпуск v2 воспроизводятся в отдельных тестовых историях. Если клиент спросит об SLA, в [слитом MR !10](http://localhost:8929/kruma/dpm-client-v4/-/merge_requests/10) видно, как отдельная v2 позволяет изменить обещание по свежести и сохранить v1.
+“Please call when you reach the building entrance.” To pass that request to the courier, a developer adds an optional field to the order. Customers who leave it blank can still place orders.
 
-## Совместимая правка · комментарий к доставке
-
-Покупатель просит «Позвоните у подъезда». Как передать эту просьбу курьеру вместе с заказом? Разработчик добавляет в контракт необязательное поле для комментария. Заказ по-прежнему можно оформить и без него.
-
-[Видео с озвучкой и полным окном GitLab, 2 мин 42 с](https://github.com/open-dpm/dpm/releases/download/v0.3.0/orders-mr-desktop.mp4) · [MR !13, оба pipeline](http://localhost:8929/kruma/dpm-client-v4/-/merge_requests/13/pipelines) · [Слайды](../../sales-presentation/orders-demo/orders.pptx) · [PDF](../../sales-presentation/orders-demo/orders.pdf)
-
-В первом коммите номер остаётся прежним. Если выпустить обе схемы как 1.1.0, по номеру уже не понять, предусмотрен ли комментарий. DPM объясняет отказ в отчёте и предлагает 1.2.0. Разработчик меняет одну строку, и в том же запросе проходит повторная проверка.
-
-В финале возвращаемся к просьбе покупателя. Для неё теперь есть поле в схеме, подготовленной к выпуску как 1.2.0. Автор получил подсказку до слияния. Для команд, которые читают заказы, опубликованная 1.1.0 по-прежнему описывает тот же набор полей.
-
-### Правка и две проверки в MR !13
-
-| Шаг | Что показать |
+| Step | What to show in GitLab |
 | --- | --- |
-| 1. Изменение | Открыть [первый коммит](http://localhost:8929/kruma/dpm-client-v4/-/commit/229b286968bd6459a242e38c0a8b42745c67b08f). В `contracts/orders/v1/schema.avsc` появилось поле `delivery_note` с типом `["null","string"]` и `default: null`. Номер контракта пока 1.1.0. |
-| 2. Отказ | В [красной job № 37](http://localhost:8929/kruma/dpm-client-v4/-/jobs/37) показать статус и скачать `dpm-report.json` из артефактов. DPM сообщает `immutable_release` и `insufficient_bump`. Содержимое опубликованной 1.1.0 меняется, совместимому расширению нужна MINOR 1.2.0. |
-| 3. Исправление | В [следующем коммите](http://localhost:8929/kruma/dpm-client-v4/-/commit/5a629b3bf6f42d67536ba03720fd862a8686c4c8) меняется только `manifest_version` в `contracts/orders/v1/manifest.yaml` с 1.1.0 на 1.2.0. |
-| 4. Повторная проверка | Открыть [зелёную job № 38](http://localhost:8929/kruma/dpm-client-v4/-/jobs/38) и её артефакт. `release_allowed: true` относится к проверенному коммиту. В [карточке MR](http://localhost:8929/kruma/dpm-client-v4/-/merge_requests/13) статус Open. Выпуск 1.2.0 ожидает слияния. |
+| 1. Add the field | The [first commit][delivery-first] adds `delivery_note` to `contracts/orders/v1/schema.avsc` with type `["null","string"]` and `default: null`. The manifest still says 1.1.0. |
+| 2. Read the refusal | Open [failed job #37][job37] and its artifact `dpm-report.json`. The codes `immutable_release` and `insufficient_bump` explain why the change needs its own version. Version 1.1.0 already identifies the published schema. Adding this optional field calls for a MINOR release, 1.2.0. |
+| 3. Correct the version | The [next commit][delivery-next] changes just `manifest_version` in `contracts/orders/v1/manifest.yaml` from 1.1.0 to 1.2.0. |
+| 4. Check again | Compare the [two pipelines][delivery-pipelines]. [Job #38][job38] passes with `release_allowed: true` for that commit. The recording ends with [MR !13][mr13] open. |
 
-**Повтор вживую.** В локальном проекте `kruma/dpm-client-v4` под обычным разработчиком открыть файл схемы от `main` в **Edit single file**. Пока опубликованная v1 имеет номер 1.1.0, добавить поле из шага 1, сохранить в **новую** ветку и выбрать **Create a merge request for this change**. Дождаться первой job. В этой же ветке исправить версию в манифесте и дождаться второй job. Вести показ до результата проверки. Посмотреть уже состоявшееся слияние можно на [ранее принятом PATCH](http://localhost:8929/kruma/dpm-client-v4/-/merge_requests/3).
+The author now has a checked proposal for 1.2.0 with a place for the customer's note. Teams using the published 1.1.0 still get the schema they expect. Publication follows an accepted merge. For an example that reached merge, open the [earlier PATCH][mr3].
 
-## Перед встречей
+## Demo 2. Two orders total 200 rubles
 
-- [ ] С машины локального стенда открыть MR !13, обе job и их артефакты. Для просмотра нужна учётная запись с доступом к проекту, для повтора — право создавать ветки и MR.
-- [ ] Открыть резервную запись GitLab на компьютере ведущего и проверить воспроизведение. Она доступна офлайн.
-- [ ] Для десятиминутного маршрута скачать и распаковать архив [задачи orders](http://localhost:8929/kruma/dpm-orders-showcase/-/jobs/35). В `evidence/index.html` открыть разделы «Удалили сумму» и «Перенесли сумму в поле amount».
+The orders are worth 125.50 and 74.50 rubles. The developer proposes sending their amounts as kopecks, with 100 kopecks to the ruble. The Avro type of `total_amount` stays the same. The declared scale in `semantics.yml` changes from 1 to 0.01 within v1. DPM refuses the proposed 1.1.1. The report gives `canonical_unit_mismatch` because the company's order model requires scale 1. [MR !14][mr14] · [Job #39][job39]
 
-## Дополнительно · что увидят потребители
+What would the report have shown? A separate demo job starts at 1.0.0 and proposes the same unit change as 1.0.1. Its reporting program successfully reads both synthetic files. It treats the numbers in each file as rubles and totals them. The original file gives **200 rubles**, the proposed file **20,000 rubles**. Reporting computes those numbers. DPM catches the declared unit change before merge. [Consumer results from job #35][job35]
 
-### Два заказа на 200 ₽. Что изменят копейки?
+## Ten-minute walkthrough for a business audience
 
-В двух тестовых заказах суммы составляют 125,50 ₽ и 74,50 ₽. Разработчик предлагает передавать их в копейках в той же ветке v1. Тип поля `total_amount` сохраняется, но масштаб в `semantics.yml` меняется с 1 на 0,01. DPM отклоняет предложенную 1.1.1. В отчёте задачи видна причина `canonical_unit_mismatch` — корпоративная модель заказа требует масштаб 1. [MR !14](http://localhost:8929/kruma/dpm-client-v4/-/merge_requests/14) · [Задача #39](http://localhost:8929/kruma/dpm-client-v4/-/jobs/39).
-
-Сколько показала бы отчётность? В отдельной демонстрационной задаче программа успешно читает оба Avro-файла. На исходном выручка составляет 200 ₽, на пробном файле с копейками — 20 000 ₽. DPM обнаруживает заявленную смену единицы до слияния. Обе суммы вычисляет программа отчётности. [Горизонтальное видео с озвучкой](https://github.com/open-dpm/dpm/releases/download/v0.3.0/orders-rubles-kopecks.mp4) · [Демонстрационная задача #35](http://localhost:8929/kruma/dpm-orders-showcase/-/jobs/35).
-
-Отчётность суммирует два синтетических заказа на 125,50 и 74,50 ₽. Служба поддержки открывает их карточки. Четыре независимых сценария в проекте `dpm-orders-showcase` показывают результат чтения Avro.
-
-**Новый прогон и сброс примеров чтения.** В проекте `dpm-orders-showcase` открыть **Build → Pipelines → New pipeline**, выбрать `main`. Каждая задача заново создаёт временные репозитории и публикует исходную 1.0.0. Она проверяет свои четыре сценария. Для проверки правки разработчика используется MR в `dpm-client-v4`.
-
-**Локальный вариант.** При установленном DPM и Git выполнить команду из корня репозитория. Выбрать новое имя каталога. Результат появится в `index.html`.
+Open the report before the meeting. For an **English** report, run the demo from this release with Git and the DPM dependencies installed. Choose a new output directory and open its `index.html`.
 
 ```sh
 PYTHONPATH=src python3 demo/run_orders.py /tmp/orders-demo-1
 ```
 
-## Основатель · технический маршрут на 30 минут
+On the original demo machine, [job #35][job35] also has a downloadable archive. Its saved `evidence/index.html` is in Russian. The sections on removing and renaming the amount are the first and third sections in both reports. Each of the four scenarios starts from a fresh, independently published 1.0.0.
 
-| Минуты | Действие |
-| --- | --- |
-| 0–4 | Открыть схему, семантику и номер v1 в GitLab. Проверить исходную ветку. |
-| 4–10 | Добавить поле в редакторе, создать ветку и MR. Во вкладке Changes сверить diff и показать старт pipeline. |
-| 10–15 | Открыть упавшую `dpm:check-release` и её `dpm-report.json`. Сопоставить SHA в job с коммитом и найти `suggested_version`. |
-| 15–20 | Исправить только номер в той же ветке. Во вкладке Pipelines сравнить оба запуска. Показать успешную job и открытый MR. |
-| 20–26 | В отдельном отчёте разобрать удаление суммы, обе стороны чтения nullable-поля, переход поддержки на v2 и смену единицы. |
-| 26–30 | Если нужен пример публикации после merge, открыть ранее принятый PATCH. Выбрать изменение, которое клиент хочет проверить в пилоте. |
+“Customer service is ready to switch to the new amount field today. Reporting is still reading the old one. How can both teams keep working?”
 
-## Вопросы из зала
-
-| Вопрос | Ответ |
-| --- | --- |
-| Ради изменения описания придётся копировать каталог? | Автор редактирует текущую major. DPM рассчитывает минимальный номер, автор подтверждает его. После merge публикатор фиксирует версию в Git. Отдельный рабочий каталог нужен для новой major. |
-| Кто узнает, что можно отключать v1? | Реестр показывает заявленных потребителей и закреплённые версии. Владелец уточняет фактические подключения, согласует переходы и принимает решение о поддержке. |
-| DPM переводит копейки в рубли или создаёт поток v2? | Файлы предоставляет поставщик. DPM проверяет контракт и блокирует недопустимую смену единицы. |
-| Что даёт зелёный pipeline, если выпуск заблокирован? | Задача демонстрации прошла, когда все ожидаемые разрешения и отказы совпали с результатами чтения. Отдельное решение DPM для каждого кандидата есть в отчёте. |
-| Что проверено для других платформ? | Чтение Avro, проверка контракта и работа с Git выполняются локально. Обязательный merge-контроль и автоматический выпуск проверены в локальном GitLab. Для GitHub и Bitbucket нужна отдельная проверка интеграции. |
-| Как оценить пользу пилота? | Выбрать один поток и согласовать с владельцем исходное время проверки изменения. Затем учитывать время разбирательства, подтверждённые несовместимости и ложные срабатывания на реальных предложениях. |
-
-## Личные репетиции
-
-Каждый ведущий сам открывает материалы, проходит свой маршрут с таймером и проверяет переход на запись. Для приёмки фиксируются имя, дата, фактическое время и место, где понадобилась подсказка. Плановое время указано в таблицах выше.
-
-| Ведущий | Целевое время | Фактическое время и замечание |
+| Minutes | What to show | What the audience sees |
 | --- | --- | --- |
-| CEO самостоятельно | 8–12 минут | Ожидает репетиции |
-| Основатель | 25–35 минут | Ожидает репетиции |
+| 0–2 | In **Remove the order amount**, expand **What each consumer read**. Start with **Baseline**. | Customer service sees 125.50 and 74.50 rubles. Reporting sees 200 rubles in total. |
+| 2–4 | In the same section, open **DPM decision** and the **Candidate preview** rows. | The order model requires an amount. DPM blocks the release. Both existing readers fail on the file without that field. |
+| 4–7 | In **Rename the amount field in v2**, show the release decision and **Published versions**. | The contract maps the new field `amount` to the required order amount. Its meaning stays the same. Both v1 and v2 are published. |
+| 7–9 | Open **What each consumer read** in that section. Compare the results after customer service switches. | Reporting stays on 1.0.0 and still gets 200 rubles. Customer service switches to 2.0.0 and sees the same amounts on both orders. |
+| 9–10 | Ask which two teams at the customer's organization use the same data but release on different schedules. | Together, pick one change and two consumers for a pilot. |
+
+For a question about freshness, the [merged SLA example][mr10] shows how to change the promise in a separate v2 while keeping v1 available.
+
+## Thirty-minute technical walkthrough
+
+| Minutes | Presenter action |
+| --- | --- |
+| 0–4 | Check the starting branch, the v1 schema, its semantics and the published version in GitLab. |
+| 4–10 | In `kruma/dpm-client-v4`, start as a developer from `main` while 1.1.0 is the published v1. Open the schema in **Edit single file**, add the optional delivery note, save to a new branch and choose **Create a merge request for this change**. Show the diff in **Changes** and the start of the pipeline. |
+| 10–15 | Open the failed `dpm:check-release` job. Match its SHA to the commit and find `suggested_version` in `dpm-report.json`. |
+| 15–20 | Change only the manifest version on the same branch. Compare both runs in **Pipelines** and show the successful check and open MR. |
+| 20–26 | In the separate consumer report, show field removal, an old reader ignoring the added sales channel and a new reader getting null for an old order, customer service switching to v2, and the change of unit. |
+| 26–30 | Show the [earlier merged PATCH][mr3] if the audience wants to see publication. Choose a change to try in their pilot. |
+
+To rerun the consumer examples on the demo machine, open **Build → Pipelines → New pipeline** on `main` in `dpm-orders-showcase`. The job creates fresh temporary repositories, publishes the baseline and runs four scenarios. Use `dpm-client-v4` for the developer's merge request.
+
+### Before the meeting
+
+- [ ] On the demo machine, open [MR !13][mr13], jobs #37 and #38 and their artifacts. A viewer needs project access. A presenter recreating the change also needs permission to create a branch and a merge request.
+- [ ] Download the videos and play them on the presenter's computer so they are ready offline.
+- [ ] Open the consumer report and find the removal and v2 scenarios. Rehearse both the live route and the switch to the recording. Allow 8–12 minutes for the business walkthrough and 25–35 minutes for the technical one. Record the presenter's name, date, actual time and any step that needed a prompt.
+
+## Questions to expect
+
+| Question | Answer |
+| --- | --- |
+| Do we copy a directory for a wording change? | Edit the current major. DPM recommends a minimum version, the author confirms it and the publisher records it in Git after merge. Create a separate working directory for a new major. |
+| Who decides when v1 support can end? | The registry lists declared consumers and their exact versions. The owner checks actual usage, coordinates migrations and decides whether to extend or end support. |
+| Who converts kopecks or produces the v2 file? | The producer prepares the data. DPM checks the contract and blocks the incompatible unit change shown here. |
+| How can the showcase job pass if a release was blocked? | The job checks expected refusals, approvals and consumer results. A pass means the outcomes matched. The report contains a separate decision for each candidate. |
+| What works outside GitLab? | The Avro readers, contract checks and Git operations run locally. The merge gate and automatic publication were tested on the local GitLab installation. GitHub and Bitbucket need their own integration work and verification. |
+| How do we measure a pilot? | Pick one data flow and agree with its owner how long a review takes today. During the pilot, track time spent investigating changes, confirmed incompatibilities and false alarms. |
+
+[delivery-en]: https://github.com/open-dpm/dpm/releases/download/v0.3.1/orders-mr-desktop-en.mp4
+[delivery-ru]: https://github.com/open-dpm/dpm/releases/download/v0.3.1/orders-mr-desktop-ru.mp4
+[units-en]: https://github.com/open-dpm/dpm/releases/download/v0.3.1/orders-rubles-kopecks-en.mp4
+[units-ru]: https://github.com/open-dpm/dpm/releases/download/v0.3.1/orders-rubles-kopecks-ru.mp4
+[delivery-first]: http://localhost:8929/kruma/dpm-client-v4/-/commit/229b286968bd6459a242e38c0a8b42745c67b08f
+[delivery-next]: http://localhost:8929/kruma/dpm-client-v4/-/commit/5a629b3bf6f42d67536ba03720fd862a8686c4c8
+[delivery-pipelines]: http://localhost:8929/kruma/dpm-client-v4/-/merge_requests/13/pipelines
+[mr13]: http://localhost:8929/kruma/dpm-client-v4/-/merge_requests/13
+[mr14]: http://localhost:8929/kruma/dpm-client-v4/-/merge_requests/14
+[mr3]: http://localhost:8929/kruma/dpm-client-v4/-/merge_requests/3
+[mr10]: http://localhost:8929/kruma/dpm-client-v4/-/merge_requests/10
+[job35]: http://localhost:8929/kruma/dpm-orders-showcase/-/jobs/35
+[job37]: http://localhost:8929/kruma/dpm-client-v4/-/jobs/37
+[job38]: http://localhost:8929/kruma/dpm-client-v4/-/jobs/38
+[job39]: http://localhost:8929/kruma/dpm-client-v4/-/jobs/39
