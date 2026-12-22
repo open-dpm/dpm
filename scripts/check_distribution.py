@@ -136,6 +136,124 @@ def wheel_info(directory: Path, license_expression: str) -> dict:
     }
 
 
+def check_installed_cli(cli: Path, source: Path, outside: Path, work: Path, env: dict[str, str]) -> list[str]:
+    """Use only installed commands, from a directory unrelated to the checkout."""
+    output = outside / "report.json"
+    passed: list[str] = []
+
+    def dpm(*arguments: str, code: int = 0) -> dict:
+        output.write_text('{"status":"stale"}')
+        command = [str(cli), *arguments, *([] if arguments[0] == "init" else ["--output", str(output)])]
+        result = subprocess.run(command, cwd=outside, env=env, capture_output=True, text=True)
+        if result.returncode != code or "Traceback" in result.stdout + result.stderr:
+            raise RuntimeError(f"Expected exit {code} from {command}: {result.stdout}{result.stderr}")
+        return json.loads(output.read_text())
+
+    def require(name: str, condition: bool) -> None:
+        if not condition:
+            raise RuntimeError(f"Installed CLI control failed: {name}: {output.read_text()[:4000]}")
+        passed.append(name)
+
+    help_text = run([str(cli), "--help"], outside, env)
+    require("help", all(name in help_text for name in ("init", "check", "release-check", "publish", "graph")))
+    examples = ["--contracts", "examples", "--models", "examples/canonical"]
+    require("examples", dpm("check", *examples)["status"] == "passed")
+    require("graph", bool(dpm("graph", *examples, "--format", "json")["products"]))
+    manifest = outside / "examples/orders/orders/manifest.yaml"
+    original = manifest.read_text()
+    manifest.write_text(original.rstrip() + "\nquality_rules: null\n")
+    require("removed_field_refused", "quality_rules_removed" in json.dumps(dpm("check", *examples, code=1)))
+    manifest.write_text("metadata: [")
+    require("malformed_input_refused", dpm("check", *examples, code=1)["status"] == "cannot_validate")
+    require("invalid_ref_refused", dpm("check", "--ref", "invalid-ref", code=1)["status"] == "cannot_validate")
+
+    # A real history in a bare remote, with a nonstandard layout and schema filename.
+    git = ["git", "-c", "commit.gpgsign=false", "-c", f"core.hooksPath={os.devnull}",
+           "-c", "user.name=DPM Test", "-c", "user.email=dpm@example.test"]
+    remote, repo = work / "remote.git", work / "client"
+    run([*git, "init", "--bare", "--initial-branch=main", str(remote)], work, env)
+    run([*git, "clone", str(remote), str(repo)], work, env)
+    run([*git, "checkout", "-B", "main"], repo, env)
+    at = ["--repo-path", str(repo)]
+    dpm("init", *at)
+    (repo / "dpm.yaml").write_text("version: '1.0'\ncontracts: deep/definitions\nmodels: models\nconsumers: pins.yml\n")
+    (repo / "consumers.yml").rename(repo / "pins.yml")
+    shutil.copytree(source / "examples/canonical", repo / "models", dirs_exist_ok=True)
+
+    def commit(message: str) -> str:
+        run([*git, "add", "-A"], repo, env)
+        run([*git, "commit", "-m", message], repo, env)
+        return run([*git, "rev-parse", "HEAD"], repo, env).strip()
+
+    def merge() -> None:
+        run([*git, "push", "origin", "HEAD:main"], repo, env)
+        run([*git, "fetch", "origin"], repo, env)
+
+    def refuse(message: str) -> dict:
+        commit(message)
+        report = dpm("release-check", *at, code=1)
+        run([*git, "reset", "--hard", "origin/main"], repo, env)
+        return report
+
+    commit("layout and models")
+    merge()
+    dpm("init", "warehouse/stock", "--team", "warehouse", "--email", "stock@example.com", *at)
+    require("packaged_templates", dpm("check", *at)["status"] == "passed")
+    shutil.rmtree(repo / "deep")
+    v1, v2 = repo / "deep/definitions/orders/v1", repo / "deep/definitions/orders/v2"
+    shutil.copytree(source / "demo/contracts/orders/v1", v1)
+    (v1 / "schema.avsc").rename(v1 / "contract.json")
+    text = (v1 / "manifest.yaml").read_text()
+    (v1 / "manifest.yaml").write_text(text.replace("schema.avsc", "contract.json"))
+    commit("orders 1.0.0")
+    require("missing_history_refused", dpm("release-check", *at, code=1)["status"] == "cannot_validate")
+    dpm("publish", *at, "--init", "--push")
+    require("first_release", dpm("release-check", *at)["release_allowed"])
+    merge()
+    require("published", dpm("publish", *at, "--push")["releases"][0]["version"] == "1.0.0")
+    pins = (source / "demo/consumers.yml").read_text()
+    (repo / "pins.yml").write_text(pins.replace("version: 2.0.0", "version: 1.0.0"))
+    commit("consumers read 1.0.0")
+    require("consumers_registered", dpm("release-check", *at)["transition_allowed"])
+    merge()
+    dpm("publish", *at, "--push")
+    shutil.copytree(source / "demo/contracts/orders/v2", v2)
+    commit("orders 2.0.0")
+    require("separate_major", dpm("release-check", *at)["release_allowed"])
+    merge()
+    dpm("publish", *at, "--push")
+    (repo / "pins.yml").write_text(pins)
+    commit("customer service moves to 2.0.0")
+    migration = dpm("release-check", *at)
+    require("consumer_migration", migration["transition_allowed"]
+            and migration["consumer_migrations"][0]["id"] == "customer_service")
+    merge()
+    dpm("publish", *at, "--push")
+
+    def edit(name: str, before: str, after: str, version: str) -> None:
+        for path, old, new in [(v2 / name, before, after),
+                               (v2 / "manifest.yaml", "manifest_version: 2.0.0", f"manifest_version: {version}")]:
+            content = path.read_text()
+            if old not in content:
+                raise RuntimeError(f"Fixture {path} no longer contains {old}")
+            path.write_text(content.replace(old, new))
+
+    edit("sla.yml", '"PT5M"', '"P1D"', "2.0.1")
+    require("weaker_sla_refused", refuse("weaker SLA")["contracts"][0]["sla"]["minimum_bump"] == "major")
+    edit("semantics.yml", "scale: '1'", "scale: '0.01'", "2.0.1")
+    require("unit_change_refused", not refuse("rubles become kopecks")["release_allowed"])
+    edit("sla.yml", '"PT5M"', '"PT4M"', "2.1.0")
+    head = commit("stronger SLA")
+    # Working files must not take part in a decision about commits.
+    for name in ("deep", "models"):
+        shutil.rmtree(repo / name)
+    decision = dpm("release-check", *at)
+    require("stronger_sla_without_worktree", decision["release_allowed"]
+            and decision["comparison"]["head_commit"] == head
+            and decision["contracts"][0]["sla"]["minimum_bump"] == "minor")
+    return passed
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--source", type=Path, default=ROOT)
@@ -246,7 +364,7 @@ def main() -> None:
         expected_sources = {
             p.relative_to(source / "src").as_posix(): hashlib.sha256(p.read_bytes()).hexdigest()
             for p in (source / "src/dpm").rglob("*")
-            if p.is_file() and (p.suffix == ".py" or p.name == "py.typed")
+            if p.is_file() and "__pycache__" not in p.parts and p.name != "CODEOWNERS"
         }
         if not expected_sources or any(
             isolated["payload"].get(n) != digest for n, digest in expected_sources.items()
@@ -268,253 +386,7 @@ def main() -> None:
         shutil.copytree(source / "examples", outside / "examples")
         imported = json.loads(run([str(runtime), "-I", "-c", IMPORT_CHECK], outside, env))
         cli = runtime.parent / ("dpm.exe" if os.name == "nt" else "dpm")
-        manifest = outside / "examples/orders/orders/manifest.yaml"
-        commands = [
-            ["--help"],
-            ["validate", str(manifest)],
-            ["governance", str(manifest)],
-            [
-                "validate-conformance",
-                str(manifest),
-                "--registry-path",
-                str(outside / "examples/canonical"),
-            ],
-            ["graph", "--base-path", str(outside / "examples"), "--registry-path", str(outside / "examples/canonical"), "--format", "json"],
-        ]
-        for command in commands:
-            output = run([str(cli), *command], outside, env)
-            if command[0] == "--help" and "validate-rules" in output:
-                raise RuntimeError("Removed command is still advertised")
-        manifest.write_text(manifest.read_text().rstrip() + "\nquality_rules: null\n")
-        rejected_commands = [
-            (["validate-rules"], 2),
-            (["validate", str(manifest)], 1),
-            (["governance", str(manifest)], 1),
-        ]
-        for command, expected_code in rejected_commands:
-            result = subprocess.run(
-                [str(cli), *command], cwd=outside, env=env, capture_output=True, text=True
-            )
-            diagnostic = result.stdout + result.stderr
-            if result.returncode != expected_code or "Traceback" in diagnostic:
-                raise RuntimeError(f"Expected rejection of {command}: {diagnostic}")
-            if command[0] != "validate-rules" and "quality_rules_removed" not in diagnostic:
-                raise RuntimeError(f"Missing migration diagnostic: {diagnostic}")
-        # Check installed input failures outside the checkout as well as success.
-        bad_manifest = outside / "broken.yaml"
-        bad_manifest.write_text("metadata: [", encoding="utf-8")
-        upstream = outside / "failed-check.json"
-        upstream.write_text('{"status":"cannot_validate","changes":[]}', encoding="utf-8")
-        failed_output = outside / "failure.json"
-        input_commands = [
-            [str(cli), "validate", str(bad_manifest), "--json-output", str(failed_output)],
-            [str(cli), "validate-conformance", str(bad_manifest), "--registry-path", str(outside / "examples/canonical"), "--output", str(failed_output)],
-            [str(cli), "breaking-changes", "--base-ref", "invalid-ref", "--output", str(failed_output)],
-        ]
-        input_commands.extend([
-            str(runtime), "-I", "-m", f"dpm.validators.{module}",
-            "--breaking-changes-file", str(upstream),
-        ] for module in ["suggest_version", "analyze_impact", "check_version_bump"])
-        for command in input_commands:
-            failed_output.write_text('{"status":"passed"}', encoding="utf-8")
-            result = subprocess.run(command, cwd=outside, env=env, capture_output=True, text=True)
-            diagnostic = result.stdout + result.stderr
-            if result.returncode != 1 or "cannot_validate" not in diagnostic or "Traceback" in diagnostic:
-                raise RuntimeError(f"Expected input refusal for {command}: {diagnostic}")
-            if "--breaking-changes-file" in command and not all(
-                value in diagnostic for value in ("[upstream]", str(upstream), "report status")
-            ):
-                raise RuntimeError(f"Expected upstream refusal, not a later Git failure: {diagnostic}")
-            if str(failed_output) in command and json.loads(failed_output.read_text())["status"] != "cannot_validate":
-                raise RuntimeError("Input failure left a stale successful report")
-        git_fixture = work / "git-fixture"
-        catalogue = "definitions/arbitrary/depth"
-        original_product = git_fixture / catalogue / "orders"
-        shutil.copytree(source / "examples/orders/orders", original_product)
-        shutil.copytree(source / "examples/canonical", git_fixture / "models")
-        original_manifest = original_product / "manifest.yaml"
-        (original_product / "schema.avsc").rename(original_product / "contract.json")
-        original_manifest.write_text(original_manifest.read_text().replace("./schema.avsc", "contract.json"))
-        git_command = [
-            "git", "-c", "commit.gpgsign=false", "-c", f"core.hooksPath={os.devnull}",
-            "-c", "user.name=DPM Test", "-c", "user.email=dpm@example.test",
-        ]
-        run([*git_command, "init", "--initial-branch=main"], git_fixture, env)
-        run([*git_command, "add", "definitions", "models"], git_fixture, env)
-        run([*git_command, "commit", "-m", "baseline contract"], git_fixture, env)
-        base = run([*git_command, "rev-parse", "HEAD"], git_fixture, env).strip()
-        def publish_fixture(repository: Path, manifest: str, commit: str) -> None:
-            # Test setup only: an installed reader prepares a descriptor for an
-            # explicitly chosen, previously accepted fixture commit.
-            code = (
-                "import json,sys; from pathlib import Path; "
-                "from dpm.comparison import Contract; from dpm.sources import GitSource; "
-                "from dpm.release_history import release_descriptor; "
-                "print(json.dumps(release_descriptor(Contract.load(GitSource(sys.argv[1],sys.argv[3]),"
-                "Path(sys.argv[2])),canonical_root='models')))"
-            )
-            descriptor = json.loads(run([str(runtime), "-I", "-c", code,
-                                         str(repository), manifest, commit], outside, env))
-            identity = descriptor["release"]
-            name = f"dpm/releases/{identity['kind']}/{identity['product']}/{identity['version']}"
-            run([*git_command, "-c", "tag.gpgsign=false", "tag", "-a", name,
-                 "-m", json.dumps(descriptor), commit], repository, env)
-
-        publish_fixture(git_fixture, f"{catalogue}/orders/manifest.yaml", base)
-        git_output = git_fixture / "changes.json"
-        roots = ["--base-path", "definitions", "--registry-path", "models"]
-        compare = [str(cli), "breaking-changes", "--base-ref", base, *roots, "--output", str(git_output)]
-        run([*compare, "--head-ref", base], git_fixture, env)
-        unchanged = json.loads(git_output.read_text())
-        if unchanged["status"] != "passed" or unchanged["changes"] != []:
-            raise RuntimeError("Installed CLI rejected a valid unchanged contract")
-        new_product = git_fixture / catalogue / "new_orders"
-        shutil.copytree(original_product, new_product)
-        new_manifest = new_product / "manifest.yaml"
-        new_manifest.write_text(new_manifest.read_text().replace('  name: "orders"\n', '  name: "new_orders"\n', 1))
-        run([*git_command, "add", "definitions"], git_fixture, env)
-        run([*git_command, "commit", "-m", "new contract"], git_fixture, env)
-        git_output.unlink()
-        new_diagnostic = run(compare, git_fixture, env)
-        new_result = json.loads(git_output.read_text())
-        if ("New manifest" not in new_diagnostic or new_result["status"] != "passed"
-                or not any(c["status"] == "added" for c in new_result["contracts"])
-                or not all(c["change_type"] == "non_breaking" for c in new_result["changes"])):
-            raise RuntimeError("Installed CLI rejected a valid new contract")
-        paired_base = run([*git_command, "rev-parse", "HEAD"], git_fixture, env).strip()
-        original_manifest.write_text(original_manifest.read_text().replace('manifest_version: "1.0.0"', 'manifest_version: "1.0.1"').replace('team: "orders-platform"', 'team: "snapshot-owner"'))
-        run([*git_command, "add", "definitions"], git_fixture, env)
-        run([*git_command, "commit", "-m", "paired metadata change"], git_fixture, env)
-        paired_head = run([*git_command, "rev-parse", "HEAD"], git_fixture, env).strip()
-        # All later reads must come from the pinned commits, from an unrelated cwd.
-        shutil.rmtree(git_fixture / "definitions")
-        shutil.rmtree(git_fixture / "models")
-        run([str(cli), "breaking-changes", "--repo-path", str(git_fixture), *roots,
-             "--base-ref", paired_base, "--head-ref", paired_head, "--output", str(git_output)], outside, env)
-        bound = json.loads(git_output.read_text())
-        if bound["comparison"]["head_commit"] != paired_head or bound["contracts"][0]["branch_id"]["product"] != "orders/orders":
-            raise RuntimeError("Installed report lost snapshot binding or qualified identity")
-        snapshot_commands = [
-            ["validate", "--all", "--json-output"],
-            ["governance", "--all", "--output"],
-            ["validate-conformance", "--all", "--output"],
-            ["graph", "--format", "json", "--output"],
-            ["conformance-impact", "--entity", "order", "--version", "1", "--output"],
-        ]
-        installed_output = outside / "snapshot.json"
-        for command in snapshot_commands:
-            run([str(cli), *command, str(installed_output), "--repo-path", str(git_fixture),
-                 "--ref", paired_head, *roots], outside, env)
-            if json.loads(installed_output.read_text())["snapshot"]["commit"] != paired_head:
-                raise RuntimeError(f"Installed {command[0]} did not bind the selected commit")
-        for module in ["suggest_version", "analyze_impact", "check_version_bump"]:
-            command = [str(runtime), "-I", "-m", f"dpm.validators.{module}", "--repo-path", str(git_fixture),
-                       "--breaking-changes-file", str(git_output), "--published-repo", str(git_fixture)]
-            if module != "check_version_bump":
-                command += ["--output", str(installed_output)]
-            if module == "analyze_impact":
-                result = subprocess.run(command, cwd=outside, env=env, capture_output=True, text=True)
-                data = json.loads(installed_output.read_text())
-                if result.returncode != 1 or data["status"] != "cannot_validate" or data["assessments"][0]["risk_level"] != "unknown":
-                    raise RuntimeError("Missing registrations were reported as safe")
-                diagnostic = result.stdout
-            else:
-                diagnostic = run(command, outside, env)
-            if module != "check_version_bump":
-                if json.loads(installed_output.read_text())["comparison"] != bound["comparison"]:
-                    raise RuntimeError("Installed report consumer changed the bound selection")
-            elif "orders/orders@1" not in diagnostic:
-                raise RuntimeError("Installed version check lost qualified branch identity")
-        # New release-policy surface in the installed wheel, with actual history.
-        release_fixture = work / "release-fixture"
-        shutil.copytree(source / "demo/contracts/orders/v1", release_fixture / "demo/contracts/orders/v1")
-        shutil.copyfile(source / "demo/consumers.yml", release_fixture / "demo/consumers.yml")
-        shutil.copytree(source / "examples/canonical", release_fixture / "models")
-        pins = release_fixture / "demo/consumers.yml"
-        pins.write_text(pins.read_text().replace("version: 2.0.0", "version: 1.0.0"))
-        run([*git_command, "init", "--initial-branch=main"], release_fixture, env)
-        run([*git_command, "add", "."], release_fixture, env)
-        run([*git_command, "commit", "-m", "supported v1"], release_fixture, env)
-        release_base = run([*git_command, "rev-parse", "HEAD"], release_fixture, env).strip()
-        publish_fixture(release_fixture, "demo/contracts/orders/v1/manifest.yaml", release_base)
-        shutil.copytree(source / "demo/contracts/orders/v2", release_fixture / "demo/contracts/orders/v2")
-        run([*git_command, "add", "."], release_fixture, env)
-        run([*git_command, "commit", "-m", "propose v2 before consumer migration"], release_fixture, env)
-        release_head = run([*git_command, "rev-parse", "HEAD"], release_fixture, env).strip()
-        options = ["--repo-path", str(release_fixture), "--base-ref", release_base,
-                   "--head-ref", release_head, "--base-path", "demo/contracts", "--registry-path", "models",
-                   "--published-repo", str(release_fixture), "--consumer-registry", "demo/consumers.yml",
-                   "--output", str(installed_output)]
-        for name in ["check-version", "analyze-impact", "check-release"]:
-            run([str(cli), name, *options], outside, env)
-            data = json.loads(installed_output.read_text())
-            if data["status"] != "passed" or data["comparison"]["head_commit"] != release_head:
-                raise RuntimeError(f"Installed {name} lost the release decision")
-        if not data["release_allowed"] or data["consumer_migrations"]:
-            raise RuntimeError("Separate major candidate was not isolated from publication")
-        publish_fixture(release_fixture, "demo/contracts/orders/v2/manifest.yaml", release_head)
-        shutil.copyfile(source / "demo/consumers.yml", pins)
-        run([*git_command, "add", "."], release_fixture, env)
-        run([*git_command, "commit", "-m", "consumer migrates to published v2"], release_fixture, env)
-        transition_head = run([*git_command, "rev-parse", "HEAD"], release_fixture, env).strip()
-        transition_options = options.copy()
-        transition_options[transition_options.index(release_base)] = release_head
-        transition_options[transition_options.index("--head-ref") + 1] = transition_head
-        run([str(cli), "check-release", *transition_options], outside, env)
-        transition = json.loads(installed_output.read_text())
-        if not transition["transition_allowed"] or transition["release_allowed"] or transition["consumer_migrations"][0]["id"] != "customer_service":
-            raise RuntimeError("Exact published consumer transition failed")
-        # SLA must affect the installed decision even when the schema is intact.
-        sla_path = release_fixture / "demo/contracts/orders/v2/sla.yml"
-        manifest_path = release_fixture / "demo/contracts/orders/v2/manifest.yaml"
-        saved_sla, saved_manifest = sla_path.read_text(), manifest_path.read_text()
-        sla_path.write_text(saved_sla.replace('"PT5M"', '"P1D"'))
-        manifest_path.write_text(saved_manifest.replace("manifest_version: 2.0.0", "manifest_version: 2.0.1"))
-        run([*git_command, "add", "."], release_fixture, env)
-        run([*git_command, "commit", "-m", "weaker SLA proposed as PATCH"], release_fixture, env)
-        sla_head = run([*git_command, "rev-parse", "HEAD"], release_fixture, env).strip()
-        sla_options = options.copy()
-        sla_options[sla_options.index("--base-ref") + 1] = transition_head
-        sla_options[sla_options.index("--head-ref") + 1] = sla_head
-        for name in ["check-version", "suggest-version", "analyze-impact", "check-release"]:
-            installed_output.write_text('{"status":"passed"}')
-            result = subprocess.run([str(cli), name, *sla_options], cwd=outside, env=env, capture_output=True, text=True)
-            data = json.loads(installed_output.read_text())
-            if result.returncode != 1 or data["release_allowed"] or data["contracts"][0]["sla"]["minimum_bump"] != "major":
-                raise RuntimeError(f"Installed {name} missed the weaker SLA")
-        sla_path.write_text(saved_sla.replace('"PT5M"', '"PT4M"'))
-        manifest_path.write_text(saved_manifest.replace("manifest_version: 2.0.0", "manifest_version: 2.1.0"))
-        run([*git_command, "add", "."], release_fixture, env)
-        run([*git_command, "commit", "-m", "stronger SLA confirmed as MINOR"], release_fixture, env)
-        sla_options[sla_options.index("--head-ref") + 1] = run([*git_command, "rev-parse", "HEAD"], release_fixture, env).strip()
-        run([str(cli), "check-release", *sla_options], outside, env)
-        data = json.loads(installed_output.read_text())
-        if not data["release_allowed"] or data["contracts"][0]["sla"]["minimum_bump"] != "minor":
-            raise RuntimeError("Installed check-release refused the stronger SLA MINOR")
-        sla_path.write_text(saved_sla)
-        manifest_path.write_text(saved_manifest)
-        # Keep the schema and version, change meaning; all Git consumers must refuse.
-        meaning = release_fixture / "demo/contracts/orders/v2/semantics.yml"
-        meaning.write_text(meaning.read_text().replace("scale: '1'", "scale: '0.01'"))
-        run([*git_command, "add", "."], release_fixture, env)
-        run([*git_command, "commit", "-m", "bad units at same numeric type"], release_fixture, env)
-        negative_head = run([*git_command, "rev-parse", "HEAD"], release_fixture, env).strip()
-        options[options.index(release_head)] = negative_head
-        options[options.index(release_base)] = release_head
-        for name in ["check-version", "analyze-impact", "check-release"]:
-            installed_output.write_text('{"status":"passed"}')
-            result = subprocess.run([str(cli), name, *options], cwd=outside, env=env, capture_output=True, text=True)
-            data = json.loads(installed_output.read_text())
-            if result.returncode != 1 or data["status"] == "passed" or data["release_allowed"]:
-                raise RuntimeError(f"Installed {name} allowed an unsafe semantic change")
-        # Positive frozen commits still work without any worktree contract files.
-        options[options.index(release_head)] = release_base
-        options[options.index(negative_head)] = release_head
-        shutil.rmtree(release_fixture / "demo")
-        shutil.rmtree(release_fixture / "models")
-        run([str(cli), "check-release", *options], outside, env)
-        if json.loads(installed_output.read_text())["status"] != "passed":
-            raise RuntimeError("Installed release check read the missing worktree")
+        controls = check_installed_cli(cli, source, outside, work, env)
         report = {
             "python": sys.version,
             "build_tools": versions,
@@ -522,17 +394,7 @@ def main() -> None:
             "floor": floor,
             "isolated": isolated,
             "runtime": imported,
-            "cli_smokes": [c[0] for c in commands],
-            "removed_command_and_legacy_manifest_rejected": True,
-            "input_failures_rejected": len(input_commands),
-            "git_positive_controls": ["unchanged", "new"],
-            "release_policy_controls": {"separate_major": True, "exact_consumer_migration": True,
-                "sla_weakening_refused": True, "sla_strengthening_minor": True,
-                "unit_change_refused_by_all_three_commands": True, "missing_registry_risk_unknown": True,
-                "positive_after_worktree_deleted": True},
-            "snapshot_controls": {"producer": 1, "single_commit_commands": 5, "bound_consumers": 3,
-                                  "worktree_deleted": True, "outside_checkout": True,
-                                  "arbitrary_layout_and_schema_filename": True},
+            "installed_cli_controls": controls,
         }
         if args.report:
             args.report.write_text(json.dumps(report, indent=2) + "\n")
