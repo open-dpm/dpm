@@ -17,7 +17,12 @@
     },
     {
       "name": "{field_amount}",
-      "type": "double",
+      "type": {
+        "type": "bytes",
+        "logicalType": "decimal",
+        "precision": 18,
+        "scale": 2
+      },
       "doc": "Amount/quantity"
     },
     {

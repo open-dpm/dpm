@@ -87,13 +87,13 @@ def test_default_only_change_is_visible_separately_from_reading_compatibility(av
     assert any(c["field"] == "probe" and "default" in c["description"] for c in report["changes"])
 
 
-@pytest.mark.parametrize("kind", ["aliases", "timestamp-micros", "unknown-logical", "array"])
+@pytest.mark.parametrize("kind", ["aliases", "local-timestamp-millis", "unknown-logical", "mixed-array"])
 def test_unsupported_profiles_are_not_completed_success(avro_history, repo_root, kind):
     data = avro_history["data"]
     if kind == "aliases":
         data["fields"][-1]["aliases"] = ["old_probe"]
-    elif kind == "array":
-        data["fields"][-1] = {"name": "probe", "type": {"type": "array", "items": "int"}}
+    elif kind == "mixed-array":
+        data["fields"][-1] = {"name": "probe", "type": {"type": "array", "items": ["int", "string"]}}
     else:
         data["fields"][-1] = {"name": "probe", "type": {"type": "long", "logicalType": kind if kind != "unknown-logical" else "made-up"}}
     result, report = changes(avro_history, repo_root, data)
@@ -128,11 +128,12 @@ def test_single_snapshot_checks_refuse_unknown_logical_type(avro_history, repo_r
     ("nullable_first", "conformance_nullable_attribute", "failed"),
     ("nullable_last", "conformance_nullable_attribute", "failed"),
     ("plain_long", "conformance_type_mismatch", "failed"),
-    ("timestamp-micros", "unsupported", "unsupported"),
+    ("timestamp-micros", "conformance_type_mismatch", "failed"),
+    ("made-up", "unsupported", "unsupported"),
 ])
 def test_conformance_retains_nullability_and_logical_identity(avro_history, repo_root, variant, expected_rule, status):
     data = avro_history["data"]
-    name = "placed_at" if variant in ("plain_long", "timestamp-micros") else "order_id"
+    name = "placed_at" if variant in ("plain_long", "timestamp-micros", "made-up") else "order_id"
     field = next(field for field in data["fields"] if field["name"] == name)
     field["type"] = ["null", "string"] if variant == "nullable_first" else ["string", "null"] if variant == "nullable_last" else "long" if variant == "plain_long" else {"type": "long", "logicalType": variant}
     field.pop("default", None)

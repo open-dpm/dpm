@@ -7,7 +7,8 @@ from dataclasses import dataclass
 from decimal import Decimal
 from typing import Any
 
-from dpm.avro import is_nullable, logical_type
+from dpm.avro import TIMESTAMPS, is_nullable, is_numeric, logical_type
+from dpm.avro import kind as _base
 from dpm.comparison import declarations
 from dpm.lib.inputs import InputError, UnsupportedInput, parse_yaml, require_mapping
 
@@ -21,13 +22,6 @@ SECTIONS = {
     "measurements",
 }
 DECIMAL = re.compile(r"(?:0|[1-9][0-9]*)(?:\.[0-9]+)?\Z")
-
-
-def _base(native_type: Any) -> Any:
-    if isinstance(native_type, list):
-        values = [value for value in native_type if value != "null" and value != {"type": "null"}]
-        return _base(values[0]) if len(values) == 1 else None
-    return native_type.get("type") if isinstance(native_type, dict) else native_type
 
 
 def measurements(
@@ -73,12 +67,9 @@ def measurements(
         if fields is not None:
             if name not in fields:
                 errors.append(f"measurement references missing schema field {name!r}")
-            elif (
-                _base(fields[name]) not in ("int", "long", "double")
-                or logical_type(fields[name]) is not None
-            ):
+            elif not is_numeric(fields[name]):
                 errors.append(
-                    f"measurement {name!r} must refer to a numeric amount, without a timestamp annotation"
+                    f"measurement {name!r} must refer to a number or a decimal"
                 )
             if currency not in fields:
                 errors.append(f"currency_field references missing schema field {currency!r}")
@@ -133,8 +124,8 @@ def parse(content: str, fields: dict[str, Any] | None, source: str) -> Semantics
             continue
         if value not in fields:
             errors.append(f"{key} references missing schema field {value!r}")
-        elif logical_type(fields[value]) != "timestamp-millis" or _base(fields[value]) != "long":
-            errors.append(f"{key} requires an Avro timestamp-millis field, got {value!r}")
+        elif logical_type(fields[value]) not in TIMESTAMPS:
+            errors.append(f"{key} requires an Avro timestamp-millis or timestamp-micros field, got {value!r}")
     grain = interpretation.get("grain")
     if grain is not None and (not isinstance(grain, str) or not grain.strip()):
         raise InputError(source, "semantics_shape", "grain must be a nonempty string")
@@ -220,8 +211,7 @@ def compare(
     removed_measurements = {old_key(field) for field in old.measurements if field not in new_fields}
     removed_amount = any(
         field not in new_fields
-        and _base(native_type) in ("int", "long", "double")
-        and logical_type(native_type) is None
+        and is_numeric(native_type)
         for field, native_type in old_fields.items()
     )
     unresolved = False

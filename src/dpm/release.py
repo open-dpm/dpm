@@ -123,8 +123,14 @@ def _payload_changed(old: Contract, new: Contract) -> bool:
 def _schema_minimum(
     old: avro.AvroDocument, new: avro.AvroDocument, technical: dict
 ) -> tuple[str, list[str]]:
-    before = {field["name"]: field for field in old.fields}
-    after = {field["name"]: field for field in new.fields}
+    before, after = avro.flatten(old.fields), avro.flatten(new.fields)
+
+    def outermost(paths: set[str]) -> set[str]:
+        """A new or removed record is one change; its inner fields are not extra ones."""
+        return {path for path in paths
+                if not any(path != other and path.startswith((f"{other}.", f"{other}[]", f"{other}{{}}"))
+                           for other in paths)}
+
     reasons = []
     minimum = "none"
     if technical["status"] != "compatible":
@@ -133,7 +139,7 @@ def _schema_minimum(
     if before.keys() - after.keys():
         minimum = "major"
         reasons.append("schema fields were removed")
-    for name in after.keys() - before.keys():
+    for name in outermost(after.keys() - before.keys()):
         field = after[name]
         level = "minor" if avro.is_nullable(field["type"]) and "default" in field else "major"
         minimum = versioning.maximum(minimum, level)
@@ -148,10 +154,10 @@ def _schema_minimum(
             reasons.append(
                 f"default changed for {name}; equivalent business meaning is not assumed"
             )
-        elif avro.logical_type(previous["type"]) != avro.logical_type(current["type"]):
+        elif avro.logical_identity(previous["type"]) != avro.logical_identity(current["type"]):
             minimum = "major"
             reasons.append(f"logical annotation changed for {name}")
-        elif previous["type"] != current["type"]:
+        elif previous["shape"] != current["shape"]:
             minimum = versioning.maximum(minimum, "minor")
             reasons.append(f"type declaration changed for {name}")
     return minimum, sorted(reasons)

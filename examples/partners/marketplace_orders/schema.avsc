@@ -16,7 +16,12 @@
     },
     {
       "name": "total_amount",
-      "type": "double",
+      "type": {
+        "type": "bytes",
+        "logicalType": "decimal",
+        "precision": 18,
+        "scale": 2
+      },
       "doc": "Order total in the order currency"
     },
     {

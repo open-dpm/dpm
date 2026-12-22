@@ -3,6 +3,7 @@
 import datetime
 import io
 import json
+from decimal import Decimal
 
 import avro
 import avro.compatibility
@@ -13,6 +14,7 @@ import pytest
 
 from dpm.avro import check_pair, check_types, compare, is_nullable, loads
 from dpm.lib.inputs import InputError, UnsupportedInput
+from dpm.release import _schema_minimum
 
 
 def document(fields, *, name="Contract", namespace="test", **extra):
@@ -105,7 +107,14 @@ def test_valid_default_for_second_branch_is_unsupported_not_invalid():
         loads(document([{"name": "x", "type": ["null", "int"], "default": 42}]))
 
 
-@pytest.mark.parametrize("native_type", ["boolean", "bytes", "float", "null", ["string", "int"], {"type": "array", "items": "string"}, {"type": "map", "values": "int"}, {"type": "enum", "name": "E", "symbols": ["A"]}, {"type": "fixed", "name": "F", "size": 1}, {"type": "record", "name": "Nested", "fields": []}, {"type": "long", "logicalType": "timestamp-micros"}, {"type": "long", "logicalType": "unknown"}, {"type": "long", "logicalType": None}])
+@pytest.mark.parametrize("native_type", [
+    "null", ["string", "int"], {"type": "long", "logicalType": "unknown"}, {"type": "long", "logicalType": None},
+    {"type": "int", "logicalType": "timestamp-millis"}, {"type": "long", "logicalType": "local-timestamp-millis"},
+    {"type": "array", "items": ["string", "int"]}, {"type": "map", "values": {"type": "long", "logicalType": "unknown"}},
+    {"type": "enum", "name": "E", "symbols": ["A"], "default": "A"},
+    {"type": "enum", "name": "E", "symbols": ["A"], "aliases": ["Old"]},
+    {"type": "record", "name": "N", "fields": [{"name": "a", "type": "int", "aliases": ["b"]}]},
+])
 def test_valid_types_outside_profile_do_not_fall_back_to_primitives(native_type):
     with pytest.raises(UnsupportedInput):
         loads(document([{"name": "x", "type": native_type}]))
@@ -227,7 +236,7 @@ def test_integer_double_default_is_spec_valid_but_native_reader_unsupported():
     assert native.compatibility is avro.compatibility.SchemaCompatibilityType.compatible
     with pytest.raises(avro.errors.InvalidDefaultException):
         transfer(old, new, {})
-    with pytest.raises(UnsupportedInput, match="integer JSON defaults for double"):
+    with pytest.raises(UnsupportedInput, match="integer JSON defaults for float/double"):
         check_pair(old, new)
     supported = loads(document([{"name": "x", "type": "double", "default": 1.0}]))
     assert check_pair(old, supported).status == "compatible"
@@ -239,3 +248,118 @@ def test_invalid_primitive_defaults_are_invalid_even_outside_profile(native_type
     with pytest.raises(InputError) as exc:
         loads(document([{"name": "x", "type": native_type, "default": value}]))
     assert exc.value.status == "cannot_validate" and exc.value.stage == "avro_default"
+
+
+DECIMAL = {"type": "bytes", "logicalType": "decimal", "precision": 10, "scale": 2}
+MICROS = {"type": "long", "logicalType": "timestamp-micros"}
+NOTE = {"name": "note", "type": ["null", "string"], "default": None}
+
+
+def enum(*symbols):
+    return {"type": "enum", "name": "State", "symbols": list(symbols)}
+
+
+def record(*fields):
+    return {"type": "record", "name": "Address", "fields": [{"name": "city", "type": "string"}, *fields]}
+
+
+def one(native_type, source="schema", **options):
+    return loads(document([{"name": "x", "type": native_type, **options}]), source)
+
+
+@pytest.mark.parametrize("native_type,value", [
+    ("boolean", True), ("float", 1.5), ("bytes", b"ab"), (DECIMAL, Decimal("-12.34")),
+    ({**DECIMAL, "type": "fixed", "name": "Money", "size": 8}, Decimal("12.34")),
+    ({"type": "int", "logicalType": "date"}, datetime.date(2026, 1, 2)),
+    ({"type": "int", "logicalType": "time-millis"}, datetime.time(1, 2, 3)),
+    ({"type": "long", "logicalType": "time-micros"}, datetime.time(1, 2, 3)),
+    (MICROS, datetime.datetime(2026, 1, 2, tzinfo=datetime.UTC)),
+    (enum("NEW", "PAID"), "PAID"), ({"type": "array", "items": "string"}, ["a"]),
+    ({"type": "map", "values": DECIMAL}, {"a": Decimal("1.20")}), (record(NOTE), {"city": "Omsk", "note": None}),
+    ({"type": "array", "items": record()}, [{"city": "Omsk"}]), (["null", record()], None),
+])
+def test_supported_types_round_trip_and_are_compatible_with_themselves(native_type, value):
+    doc = one(native_type)
+    assert check_pair(doc, doc).status == "compatible" and check_types(native_type, native_type)
+    assert transfer(doc, doc, {"x": value}) == {"x": value}
+
+
+@pytest.mark.parametrize("writer,reader,reason", [
+    (DECIMAL, {**DECIMAL, "scale": 3}, "logical type differs"),
+    (DECIMAL, {**DECIMAL, "precision": 12}, "logical type differs"),
+    (DECIMAL, "bytes", "logical type differs"),
+    (MICROS, {**MICROS, "logicalType": "timestamp-millis"}, "logical type differs"),
+    ("bytes", "string", "does not convert"), ("string", "bytes", "does not convert"),
+    ({"type": "array", "items": "int"}, {"type": "array", "items": "long"}, "does not promote"),
+    ({"type": "array", "items": DECIMAL}, {"type": "array", "items": {**DECIMAL, "scale": 3}}, "logical type differs"),
+    (record({"name": "sum", "type": DECIMAL}), record({"name": "sum", "type": {**DECIMAL, "scale": 0}}),
+     "x.sum: logical type differs"),
+])
+def test_differences_the_native_checker_accepts_are_refused(writer, reader, reason):
+    old, new = one(writer, "old"), one(reader, "new")
+    native = avro.compatibility.ReaderWriterCompatibilityChecker().get_compatibility(new.native, old.native)
+    assert native.compatibility is avro.compatibility.SchemaCompatibilityType.compatible
+    result = check_pair(old, new)
+    assert result.status == "incompatible" and any(reason in message for message in result.messages)
+    assert not check_types(writer, reader)
+
+
+def test_new_enum_symbol_breaks_existing_readers_only():
+    old, new = one(enum("NEW"), "old"), one(enum("NEW", "PAID"), "new")
+    assert (check_pair(old, new).status, check_pair(new, old).status) == ("compatible", "incompatible")
+    with pytest.raises(avro.errors.SchemaResolutionException):
+        transfer(new, old, {"x": "PAID"})
+
+
+def test_nested_optional_field_is_readable_in_both_directions():
+    old, new = one(record(), "old"), one(record(NOTE), "new")
+    assert compare(old, new)["status"] == "compatible"
+    assert transfer(old, new, {"x": {"city": "Omsk"}}) == {"x": {"city": "Omsk", "note": None}}
+
+
+@pytest.mark.parametrize("native_type", [
+    {**DECIMAL, "scale": 11}, {**DECIMAL, "precision": 0}, {**DECIMAL, "precision": "10"}, {**DECIMAL, "scale": -1},
+    {**DECIMAL, "type": "fixed", "name": "Money", "size": 2},
+    {"type": "bytes", "logicalType": "decimal"},
+])
+def test_invalid_decimal_is_an_invalid_schema(native_type):
+    with pytest.raises(InputError) as error:
+        one(native_type)
+    assert error.value.status == "cannot_validate"
+
+
+@pytest.mark.parametrize("native_type,default", [
+    ("boolean", False), ("float", 1.5), (enum("NEW"), "NEW"), ({"type": "array", "items": "int"}, [1]),
+    ({"type": "map", "values": "int"}, {}), (record(), {"city": "Omsk"}),
+])
+def test_complex_defaults_are_used_by_the_real_reader(native_type, default):
+    old, new = loads(document([])), one(native_type, default=default)
+    assert check_pair(old, new).status == "compatible"
+    assert transfer(old, new, {}) == {"x": default}
+
+
+@pytest.mark.parametrize("native_type,default", [
+    (enum("NEW"), "PAID"), ({"type": "array", "items": "int"}, ["a"]), (record(), {}), (record(), {"city": 1}),
+])
+def test_invalid_complex_defaults_are_refused(native_type, default):
+    with pytest.raises(InputError, match="avro_default"):
+        one(native_type, default=default)
+
+
+@pytest.mark.parametrize("before,after,level", [
+    (record(), record(NOTE), "minor"),
+    (record(NOTE), record(), "major"),
+    (record(), record({"name": "zip", "type": "string", "default": ""}), "major"),
+    (enum("NEW"), enum("NEW", "PAID"), "major"),
+    (DECIMAL, {**DECIMAL, "precision": 12}, "major"),
+    (record(), {**record(), "doc": "Postal address"}, "none"),
+])
+def test_version_rules_cover_nested_declarations(before, after, level):
+    old, new = one(before), one(after)
+    assert _schema_minimum(old, new, compare(old, new))[0] == level
+
+
+def test_adding_an_optional_record_counts_as_one_optional_field():
+    old = loads(document([]))
+    new = one(["null", record()], default=None)
+    assert _schema_minimum(old, new, compare(old, new)) == ("minor", ["new optional field x"])

@@ -35,8 +35,8 @@ spec_version: "1.0.0"
 # MINOR: Backward-compatible additions (new nullable field with a valid default)
 # PATCH: Documentation or metadata changes only
 #
-# The supported starter profile uses primitive fields, nullable unions and timestamp-millis.
-# Enum and UUID validation are outside this profile.
+# Supported field types are listed in docs/avro.md. Use decimal for money, not double.
+# A new enum symbol is a breaking change: existing readers cannot decode it.
 # Release checks require the version to be bumped on meaningful contract changes.
 # Use: dpm suggest-version to get a version recommendation
 manifest_version: "1.0.0"

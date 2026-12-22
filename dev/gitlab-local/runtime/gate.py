@@ -209,6 +209,10 @@ def bounded_process(command: list[str], *, raw: bytes, env: dict, cwd: Path,
             os.killpg(process.pid, signal.SIGKILL)
         except ProcessLookupError:
             pass
+        except PermissionError:
+            # macOS reports EPERM, not ESRCH, for a group whose leader has exited.
+            if process.poll() is None:
+                raise
         process.wait()
         for stream in [process.stdin, process.stdout, process.stderr]:
             if stream and not stream.closed:

@@ -24,7 +24,8 @@ def test_avro_adapter_preserves_nullability_and_timestamp_semantics():
     schema = load_schema((EXAMPLES / "orders/orders/schema.avsc").read_bytes(), "avro")
     fields = {field.name: field for field in schema.fields}
 
-    assert fields["total_amount"].type == "float64"
+    assert fields["total_amount"].type == "decimal"
+    assert fields["total_amount"].properties == {"precision": "18", "scale": "2"}
     assert fields["total_amount"].nullable is False
     assert fields["placed_at"].type == "timestamp"
     assert fields["placed_at"].properties == {"precision": "millis", "timezone": "UTC"}

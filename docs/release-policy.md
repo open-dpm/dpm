@@ -118,7 +118,7 @@ measurements:
     currency_field: currency
 ```
 
-`scale` is the positive decimal value of one stored unit in major currency units: `"1"` for rubles, `"0.01"` for kopecks when the record's currency is RUB. The currency is supplied by the named string field; the checker does not read or verify its values. The current measurement profile supports currency amounts only. Amount, currency, time-basis and default-time-field references must exist with supported types. Time fields use Avro `long` with `logicalType: timestamp-millis`, including the supported nullable form. The string `"none"` explicitly means no time field.
+`scale` is the positive decimal value of one stored unit in major currency units: `"1"` for rubles, `"0.01"` for kopecks when the record's currency is RUB. The currency is supplied by the named string field; the checker does not read or verify its values. The current measurement profile supports currency amounts only. Amount, currency, time-basis and default-time-field references must exist with supported types. Amounts may be `int`, `long`, `float`, `double` or `decimal`. Time fields use Avro `long` with `logicalType: timestamp-millis` or `timestamp-micros`, including the supported nullable form. The string `"none"` explicitly means no time field.
 
 Changing only `ai_hints.default_time_field` to another valid timestamp (for example, from order placement to payment) requires PATCH. Consumers that calculate by the declared time axis use `interpretation.time_basis`. Changing that axis requires a separate major, even when both fields have the same Avro type.
 

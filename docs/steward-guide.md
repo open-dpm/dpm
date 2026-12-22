@@ -39,10 +39,10 @@ paste it, and save under the right name (drop the `-template` suffix):
 | `runbook-template.md` | `manifests/inventory/runbook.md` |
 
 These six templates give you a complete example for a domain team. A physical layout is optional. Governance requires a runbook for products tagged `critical` or `tier-1`. Every file referenced by your manifest must exist. Fill the placeholders and owner/contact details in the files you use. Name a reviewer with the domain team. For DPM’s per-directory ownership convention, add a `CODEOWNERS` file beside the manifest containing `* @your-team` with the actual reviewer handle. The platform team configures required approvals in GitLab. For semantics
-time references, use a declared Avro `timestamp-millis` field such as `created_at`, or the explicit string `"none"`. If keeping the
+time references, use a declared Avro `timestamp-millis` or `timestamp-micros` field such as `created_at`, or the explicit string `"none"`. If keeping the
 example `customer_email` field, set `metadata.pii: true`; otherwise remove the
 example and set PII according to the actual fields. The schema template uses the
-[supported Avro profile](avro.md); enums and UUID validation are outside it.
+[supported Avro profile](avro.md).
 Run `dpm validate manifests/inventory/manifest.yaml` and
 `dpm governance manifests/inventory/manifest.yaml` on the filled bundle.
 

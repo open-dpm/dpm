@@ -37,10 +37,10 @@ six files from `templates/` into it:
 The six templates provide a starting point. A physical layout is optional. A runbook is required for products tagged `critical` or `tier-1`. When leaving out an optional file, remove its reference from the manifest.
 
 Replace the placeholders, set `manifest_version` and fill the owner/contact details. Agree on a reviewer. If your team uses DPM’s per-directory ownership convention, add a `CODEOWNERS` file next to the manifest with `* @your-team`, replacing the example handle. For required approvals, ask the platform team to configure the hosting platform’s approval rules.
-For time references, use a declared Avro `long` with `logicalType: timestamp-millis`, such as `created_at`, or the explicit string `"none"`.
+For time references, use a declared Avro `long` with `logicalType: timestamp-millis` or `timestamp-micros`, such as `created_at`, or the explicit string `"none"`.
 If you keep the example `customer_email` field, set `metadata.pii: true`; otherwise
 remove it and declare PII according to your actual fields. The starter uses the
-[supported Avro profile](avro.md), without enums or UUID validation.
+[supported Avro profile](avro.md).
 
 Run both checks against the filled product:
 

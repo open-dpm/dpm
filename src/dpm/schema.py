@@ -136,6 +136,8 @@ class AvroSchemaAdapter:
                 return "timestamp", False, {"precision": "millis", "timezone": "UTC"}
             if base == "long" and logical == "timestamp-micros":
                 return "timestamp", False, {"precision": "micros", "timezone": "UTC"}
+            if logical == "decimal":
+                return "decimal", False, {"precision": str(native["precision"]), "scale": str(native.get("scale", 0))}
             if logical is not None:
                 raise SchemaError(f"Unsupported Avro logical type: {logical!r}")
             return self._type(base)

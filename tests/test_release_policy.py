@@ -198,7 +198,7 @@ def test_changed_contents_determine_minimum_not_the_upstream_label(
         elif change == "required":
             data["fields"].append({"name": "note", "type": "string"})
         elif change == "default":
-            next(f for f in data["fields"] if f["name"] == "total_amount")["default"] = 42.0
+            next(f for f in data["fields"] if f["name"] == "total_amount")["default"] = "\u0000"
         else:
             data["fields"] = [f for f in data["fields"] if f["name"] != "total_amount"]
         path.write_text(json.dumps(data))
