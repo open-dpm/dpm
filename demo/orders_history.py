@@ -96,8 +96,7 @@ class History:
         base, head = git(repo, "rev-parse", "main"), commit(repo, title)
         before = git(self.remote, "show-ref")
         changes = ChangeSet(repo, base, head, "contracts", "models")
-        report = ReleaseDecision(changes, published_repo=repo,
-                                 consumer_registry="consumers.yml", full=True).evaluate()
+        report = ReleaseDecision(changes, ReleaseHistory(repo), "consumers.yml").evaluate()
         if output:
             output.mkdir()
             json_file(output / "dpm.json", report)

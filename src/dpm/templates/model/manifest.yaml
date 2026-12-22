@@ -1,0 +1,28 @@
+# A canonical model is a shared definition without rows. Products follow it
+# through metadata.conforms_to. Keep every supported major in its own directory.
+kind: "canonical_entity"
+spec_version: "1.0.0"
+manifest_version: "1.0.0"
+status: "active"
+
+metadata:
+  name: "{entity}"
+  namespace: "{namespace}"
+  description: "TODO: what this business entity is, independent of any dataset."
+  owner:
+    team: "{team}"
+    email: "{email}"
+
+# Fields that cannot be null are mandatory for every product that follows the model.
+schema:
+  file: "./schema.avsc"
+  format: "avro"
+
+changelog:
+  - version: "1.0.0"
+    date: "{date}"
+    author: "{email}"
+    changes:
+      - type: "initial"
+        description: "First definition"
+    breaking: false

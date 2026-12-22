@@ -1,0 +1,25 @@
+# How the data is stored in the lake. Edited by data engineers.
+version: "1.0"
+
+iceberg:
+  format_version: 2
+  namespace: ["{namespace}"]
+  table: "{entity}"
+  properties:
+    write.format.default: "parquet"
+    write.parquet.compression-codec: "zstd"
+
+partitioning:
+  spec:
+    - source_column: "created_at"
+      transform: "day"
+
+sort_order:
+  fields:
+    - column: "created_at"
+      direction: "asc"
+
+maintenance:
+  compaction: {enabled: true, target_file_size_mb: 512}
+  snapshot_expiration: {max_age_days: 7, min_snapshots_to_keep: 10}
+  orphan_files: {enabled: true}

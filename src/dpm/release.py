@@ -3,12 +3,12 @@
 from __future__ import annotations
 
 import copy
-from pathlib import Path
 from typing import Any
 
 import yaml
 
 from dpm import avro, policy, semantics, sla, versioning
+from dpm.check import input_issue, inspect, issue, status
 from dpm.comparison import (
     RESOURCE_ROLES,
     BranchId,
@@ -22,20 +22,6 @@ from dpm.dependencies import ConsumerRegistry, ReleaseId, contract_digest
 from dpm.lib.inputs import InputError, UnsupportedInput
 from dpm.manifest_loader import ManifestLoader
 from dpm.release_history import ReleaseHistory, release_descriptor
-from dpm.validators.validate_conformance import ConformanceValidator
-from dpm.validators.validate_governance import GovernanceValidator
-from dpm.validators.validate_manifest import validate_manifest
-
-
-def status(values: list[str]) -> str:
-    return next(
-        (value for value in ["cannot_validate", "unsupported", "failed"] if value in values),
-        "passed",
-    )
-
-
-def _issue(check: str, code: str, message: str, result: str = "failed") -> dict[str, str]:
-    return {"check": check, "code": code, "message": message, "status": result}
 
 
 def _document(contract: Contract) -> avro.AvroDocument:
@@ -167,23 +153,13 @@ class ReleaseDecision:
     def __init__(
         self,
         comparison: ChangeSet,
-        *,
-        release_catalog: str | None = None,
-        published_repo: str | Path | None = None,
-        published_history: ReleaseHistory | None = None,
+        history: ReleaseHistory,
         consumer_registry: str | None = None,
-        full: bool = False,
     ) -> None:
-        if release_catalog is not None:
-            raise InputError(release_catalog, "release_catalog_removed",
-                             "archive catalogs no longer authorize releases; use --published-repo")
         self.comparison = comparison
-        self.full = full
         self.base_policy = policy.load(comparison.base_source)
         self.head_policy = policy.load(comparison.head_source)
-        if published_history is not None and published_repo is not None:
-            raise InputError("published history", "published_history", "select one history source")
-        self.releases = published_history if published_history is not None else ReleaseHistory(published_repo)
+        self.releases = history
         # An omitted history must never be treated as an empty first publication.
         self.releases.identities()
         self.old_consumers = ConsumerRegistry(
@@ -311,7 +287,7 @@ class ReleaseDecision:
         for required in self._requirements(contract):
             rename = declared.get(required.entity)
             if rename is None:
-                issues.append(_issue("conformance", "policy_required_entity",
+                issues.append(issue("conformance", "policy_required_entity",
                                      f"company policy requires {required.entity}"))
                 continue
             for name, rule in required.measurements.items():
@@ -322,71 +298,25 @@ class ReleaseDecision:
                     expected["currency_field"] = rename.get(currency, currency)
                 actual = doc.measurements.get(physical)
                 if actual is None:
-                    issues.append(_issue("semantics", "unit_unknown",
+                    issues.append(issue("semantics", "unit_unknown",
                                          f"declared unit/scale for {physical} is unknown", "cannot_validate"))
                 elif actual != expected:
-                    issues.append(_issue(
+                    issues.append(issue(
                         "semantics", "canonical_unit_mismatch",
                         f"company policy for {required.entity} requires {expected['unit']} "
                         f"with scale {expected['scale']} for {physical}"))
-        return [issue for index, issue in enumerate(issues) if issue not in issues[:index]]
+        return [item for index, item in enumerate(issues) if item not in issues[:index]]
 
     def _static(self, contract: Contract, *, release_policy: bool) -> list[dict[str, str]]:
-        issues = []
         loader = ManifestLoader(contract.path.parent, contract.source, (contract.path.parent,))
-        try:
-            spec = contract.manifest.get("spec_version")
-            if spec is not None and spec != "1.0.0":
-                raise UnsupportedInput(
-                    contract.source.label(contract.path),
-                    "manifest_format",
-                    f"unsupported manifest spec_version {spec!r}",
-                )
-            if self.full:
-                for error in validate_manifest(contract.path, loader):
-                    issues.append(_issue("structure", "invalid_manifest", error))
-                governance = GovernanceValidator(
-                    contract.path.parent, loader
-                ).validate_manifest(contract.path)
-                for finding in governance.findings:
-                    if finding.severity.value == "error":
-                        issues.append(
-                            _issue("governance", finding.rule, finding.message, governance.status)
-                        )
-            document = _document(contract)
-            _sla_document(contract)
-            meaning = _meaning(contract, document)
-            issues.extend(
-                _issue("semantics", "invalid_semantics", message) for message in meaning.errors
-            )
-            if self.comparison.head.registry_root is not None:
-                conformance = ConformanceValidator(
-                    self.comparison.head.registry_root,
-                    self.head_loader,
-                    product_loader=loader,
-                ).validate_manifest(contract.path)
-                for finding in conformance.findings:
-                    if finding.severity.value == "error":
-                        issues.append(
-                            _issue("conformance", finding.rule, finding.message, conformance.status)
-                        )
-            elif (
-                contract.manifest.get("metadata", {}).get("conforms_to")
-                or release_policy
-                and self._requirements(contract)
-            ):
-                issues.append(
-                    _issue(
-                        "conformance",
-                        "registry_missing",
-                        "provide --registry-path for canonical requirements",
-                        "cannot_validate",
-                    )
-                )
-            if release_policy:
-                issues.extend(self._policy_issues(contract, meaning))
-        except InputError as error:
-            issues.append(_issue(error.stage, error.status, str(error), error.status))
+        issues = [item for item in inspect(contract.path, loader, self.comparison.head.registry_root, self.head_loader)
+                  if item["severity"] == "error"]
+        if release_policy:
+            try:
+                issues.extend(self._policy_issues(contract, _meaning(contract, _document(contract))))
+            except InputError as error:
+                if not any(item["message"] == str(error) for item in issues):
+                    issues.append(input_issue(error))
         return issues
 
     def _consumers(self, branch: BranchId) -> dict[str, Any]:
@@ -430,7 +360,7 @@ class ReleaseDecision:
             result["consumers"] = self._consumers(entry.branch)
         if entry.new is None:
             issues.append(
-                _issue(
+                issue(
                     "lifecycle",
                     "branch_removed",
                     "removing a supported branch is forbidden; a new major must coexist with the old one",
@@ -443,17 +373,17 @@ class ReleaseDecision:
         current = entry.new
         required_sla_missing = entry.branch.kind == "data_product" and "sla" not in current.resources
         if required_sla_missing:
-            issues.append(_issue("structure", "sla_required", "data product requires an SLA resource; restore it before choosing a release version"))
+            issues.append(issue("structure", "sla_required", "data product requires an SLA resource; restore it before choosing a release version"))
         identity = ReleaseId(current.branch.product, current.version.text, current.branch.kind)
         if identity in self.releases.identities():
             published = self.releases.resolve(identity)
             if published.digest != contract_digest(current)[0]:
-                issues.append(_issue("releases", "immutable_release", "an exact published version cannot be reused for different content"))
+                issues.append(issue("releases", "immutable_release", "an exact published version cannot be reused for different content"))
         if current.manifest.get("status") == "retired" and (
             entry.old is None or entry.old.manifest.get("status") != "retired"
         ):
             issues.append(
-                _issue(
+                issue(
                     "lifecycle",
                     "retirement_not_supported",
                     "retirement requires a separate support policy",
@@ -463,7 +393,7 @@ class ReleaseDecision:
             predecessor = entry.old if entry.old is not None else self._predecessor(entry)
             sla_result = _sla_comparison(predecessor, current)
             result["sla"] = sla_result
-            issues.extend(_issue("sla", "sla_unverified", error, "cannot_validate")
+            issues.extend(issue("sla", "sla_unverified", error, "cannot_validate")
                           for error in sla_result["errors"])
             new_doc = _document(current)
             new_meaning = _meaning(current, new_doc)
@@ -473,7 +403,7 @@ class ReleaseDecision:
                 "status": "not_applicable" if not new_meaning.measurements else "passed",
             }
             issues.extend(
-                _issue("semantics", "invalid_semantics", error) for error in new_meaning.errors
+                issue("semantics", "invalid_semantics", error) for error in new_meaning.errors
             )
             if predecessor is None:
                 result.update(
@@ -530,11 +460,11 @@ class ReleaseDecision:
                         if meaning["status"] in ("failed", "cannot_validate")
                         else "failed"
                     )
-                    issues.append(_issue("semantics", "meaning_unverified", error, result_state))
+                    issues.append(issue("semantics", "meaning_unverified", error, result_state))
                 if cross_major:
                     if not _payload_changed(predecessor, current):
                         issues.append(
-                            _issue(
+                            issue(
                                 "version",
                                 "version_only",
                                 "a separate major also needs a meaningful contract change",
@@ -555,7 +485,7 @@ class ReleaseDecision:
                         or current.version.patch
                     ):
                         issues.append(
-                            _issue(
+                            issue(
                                 "version",
                                 "invalid_new_major",
                                 "new major must exceed predecessor major and reset minor/patch",
@@ -564,7 +494,7 @@ class ReleaseDecision:
                     supported = self.comparison.head.contracts.get(predecessor.branch)
                     if supported is None or supported.manifest.get("status") == "retired":
                         issues.append(
-                            _issue(
+                            issue(
                                 "lifecycle",
                                 "predecessor_branch_missing",
                                 "predecessor branch must remain supported beside the new major",
@@ -583,7 +513,7 @@ class ReleaseDecision:
                         minimum = versioning.maximum(minimum, "minor")
                     if minimum == "major":
                         issues.append(
-                            _issue(
+                            issue(
                                 "compatibility",
                                 "requires_new_major",
                                 "; ".join(reasons)
@@ -595,7 +525,7 @@ class ReleaseDecision:
                     )
                     if current.version.text != predecessor.version.text and not meaningful:
                         issues.append(
-                            _issue(
+                            issue(
                                 "version",
                                 "version_only",
                                 "version bookkeeping alone is not a meaningful provider change",
@@ -612,9 +542,9 @@ class ReleaseDecision:
                         reasons=reasons,
                     )
                     if not valid:
-                        issues.append(_issue("version", "insufficient_bump", message))
+                        issues.append(issue("version", "insufficient_bump", message))
         except InputError as error:
-            issues.append(_issue(error.stage, error.status, str(error), error.status))
+            issues.append(input_issue(error))
         if required_sla_missing or result.get("sla", {}).get("status") == "cannot_validate":
             result["suggested_version"] = None
         if "consumers" in result:
@@ -627,9 +557,9 @@ class ReleaseDecision:
                 and not consumers["base"]
             )
             consumers["context_sufficient"] |= known_empty_first_release
-            if self.full and not consumers["context_sufficient"]:
+            if not consumers["context_sufficient"]:
                 issues.append(
-                    _issue(
+                    issue(
                         "consumers",
                         "consumers_unknown",
                         "no registered consumers for this product; actual runtime consumers remain unknown",
@@ -642,16 +572,16 @@ class ReleaseDecision:
             and result["consumers"]["risk"] != "unknown"
         ):
             result["consumers"]["risk"] = "high"
-        result["status"] = status([issue["status"] for issue in issues])
+        result["status"] = status([item["status"] for item in issues])
         return result
 
     def evaluate(self) -> dict[str, Any]:
         findings = []
-        if self.full and not self.new_consumers.known:
-            findings.append(_issue("consumers", "registry_unknown", "provide --consumer-registry", "cannot_validate"))
+        if not self.new_consumers.known:
+            findings.append(issue("consumers", "registry_unknown", "add the consumer registry file named in dpm.yaml", "cannot_validate"))
         migrations, errors = self.new_consumers.transition_from(self.old_consumers)
         findings.extend(
-            _issue("consumers", "missing_pin", error, "cannot_validate") for error in errors
+            issue("consumers", "missing_pin", error, "cannot_validate") for error in errors
         )
         results = [self._version(entry) for entry in self.entries]
         affected = self._affected_conformers()
@@ -690,9 +620,9 @@ class ReleaseDecision:
                 ],
                 consumers=consumers,
             )
-            if self.full and not consumers["context_sufficient"]:
+            if not consumers["context_sufficient"]:
                 findings.append(
-                    _issue(
+                    issue(
                         "consumers",
                         "consumers_unknown",
                         f"canonical change affects {branch.product}, whose registered consumers are unavailable",
@@ -700,31 +630,30 @@ class ReleaseDecision:
                     )
                 )
         checked = []
-        if self.full:
-            active = self.baselines.keys() | {e.branch for e in self.entries}
-            for branch, contract in self.comparison.head.contracts.items():
-                if branch not in active:
-                    continue
-                issues = self._static(contract, release_policy=True)
-                checked.append(
-                    {
-                        "branch_id": contract.branch.to_dict(),
-                        "status": status([issue["status"] for issue in issues]),
-                        "findings": issues,
-                    }
-                )
-            # Registered versions can differ from the current branch manifest.
-            for record in self.new_consumers.records.values():
-                released = self.releases.resolve(ReleaseId.parse(record, "consumer pin"))
-                issues = self._static(released.contract, release_policy=False)
-                checked.append(
-                    {
-                        "consumer": record["id"],
-                        "release": released.identity.to_dict(),
-                        "status": status([issue["status"] for issue in issues]),
-                        "findings": issues,
-                    }
-                )
+        active = self.baselines.keys() | {e.branch for e in self.entries}
+        for branch, contract in self.comparison.head.contracts.items():
+            if branch not in active:
+                continue
+            issues = self._static(contract, release_policy=True)
+            checked.append(
+                {
+                    "branch_id": contract.branch.to_dict(),
+                    "status": status([item["status"] for item in issues]),
+                    "findings": issues,
+                }
+            )
+        # Registered versions can differ from the current branch manifest.
+        for record in self.new_consumers.records.values():
+            released = self.releases.resolve(ReleaseId.parse(record, "consumer pin"))
+            issues = self._static(released.contract, release_policy=False)
+            checked.append(
+                {
+                    "consumer": record["id"],
+                    "release": released.identity.to_dict(),
+                    "status": status([item["status"] for item in issues]),
+                    "findings": issues,
+                }
+            )
         # Proposed versions are not published inventory entries. Old pins have
         # already resolved through frozen refs; descriptor creation is read-only.
         self.releases.assert_unchanged()
@@ -742,15 +671,15 @@ class ReleaseDecision:
             else "no_release_changes"
         )
         candidates = []
-        if self.full and overall == "passed":
+        if overall == "passed":
             candidates = [release_descriptor(entry.new, canonical_root=self.comparison.head.registry_root)
                           for entry in self.entries if entry.new is not None]
         self.releases.assert_unchanged()
         return {
             "status": overall,
-            "scope": "release_policy" if self.full else "version_policy_only",
-            "release_allowed": self.full and bool(results) and overall == "passed",
-            "transition_allowed": self.full and bool(migrations) and overall == "passed",
+            "scope": "release_policy",
+            "release_allowed": bool(results) and overall == "passed",
+            "transition_allowed": bool(migrations) and overall == "passed",
             "operation": operation,
             "comparison": self.comparison.binding,
             "policy": {

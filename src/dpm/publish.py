@@ -12,12 +12,14 @@ import argparse
 import hashlib
 import json
 import tempfile
+from collections.abc import Iterator
+from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
 
 from dpm.comparison import Catalog
-from dpm.lib.inputs import InputError, run_checked, write_json
-from dpm.publication_journal import PublicationPolicy
+from dpm.lib.inputs import InputError, write_json
+from dpm.publication_journal import PublicationPolicy, read_checkpoint, require_published
 from dpm.publication_plan import (
     PublicationPlan,
     bootstrap_object,
@@ -82,6 +84,20 @@ def _anchor(repo: Path) -> str:
     return commit
 
 
+@contextmanager
+def published_history(repo: str | Path, remote: str = "origin", *, target: str = "main") -> Iterator[ReleaseHistory]:
+    """Read the published releases and prove that no tag was added or lost since the journal entry."""
+    target_ref = f"refs/heads/{target}"
+    with tempfile.TemporaryDirectory(prefix="dpm-history-") as temporary:
+        clone = Path(temporary)
+        if not _clone(clone, _remote_url(Path(repo), remote), target_ref):
+            raise InputError(CHECKPOINT, "published_history", "publication history is not initialized; run dpm publish --init")
+        settings = load_settings(GitSource(clone, target_ref))
+        history = ReleaseHistory(clone)
+        require_published(history, read_checkpoint(clone, _policy(settings, _anchor(clone), target_ref)))
+        yield history
+
+
 def publish(repo: str | Path, remote: str = "origin", *, target: str = "main", init: bool = False,
             push: bool = False) -> dict[str, Any]:
     repo = Path(repo)
@@ -119,13 +135,6 @@ def publish(repo: str | Path, remote: str = "origin", *, target: str = "main", i
         return {**report, "action": "initialized" if init else "published"}
 
 
-def main(argv: list[str] | None = None) -> None:
-    parser = argparse.ArgumentParser(prog="dpm publish", description="Publish accepted contracts as release tags")
-    add_arguments(parser)
-    args = parser.parse_args(argv)
-    run_checked(lambda: _run(args), args.output)
-
-
 def add_arguments(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--repo-path", default=".", help="Local clone that defines the remote")
     parser.add_argument("--remote", default="origin", help="Remote name or URL to publish to")
@@ -135,7 +144,7 @@ def add_arguments(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--output", help="Output JSON report")
 
 
-def _run(args: argparse.Namespace) -> None:
+def run(args: argparse.Namespace) -> None:
     report = publish(args.repo_path, args.remote, target=args.target, init=args.init, push=args.push)
     if args.output:
         write_json(args.output, report)
@@ -149,6 +158,3 @@ def _run(args: argparse.Namespace) -> None:
     if report["action"] == "dry_run":
         print("Nothing was written. Add --push to publish.")
 
-
-if __name__ == "__main__":
-    main()

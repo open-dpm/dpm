@@ -58,10 +58,6 @@ def parse_yaml(text: str, source: str | Path) -> dict[str, Any]:
     return require_mapping(value, source)
 
 
-def read_yaml(path: str | Path) -> dict[str, Any]:
-    return parse_yaml(read_text(path), path)
-
-
 def parse_json_value(text: str, source: str | Path) -> Any:
     """Parse JSON syntax without restricting valid schema roots to objects."""
     try:
@@ -72,10 +68,6 @@ def parse_json_value(text: str, source: str | Path) -> Any:
 
 def parse_json(text: str, source: str | Path) -> dict[str, Any]:
     return require_mapping(parse_json_value(text, source), source)
-
-
-def read_json(path: str | Path) -> dict[str, Any]:
-    return parse_json(read_text(path), path)
 
 
 def check_manifest_shape(manifest: dict[str, Any], source: str | Path) -> dict[str, Any]:
@@ -213,41 +205,6 @@ def write_json(path: str | Path, value: Any) -> None:
         Path(path).write_text(json.dumps(value, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
     except (OSError, UnicodeError) as error:
         raise InputError(path, "write_report", str(error)) from error
-
-
-def read_changes_report(path: str | Path) -> dict[str, Any]:
-    report = read_json(path)
-    if "status" in report and report["status"] not in ("passed", "failed"):
-        raise InputError(path, "upstream", f"report status is {report['status']!r}; check did not complete")
-    changes = report.get("changes")
-    if not isinstance(changes, list):
-        raise InputError(path, "shape", "report.changes must be a list")
-    if "has_breaking_changes" in report and not isinstance(report["has_breaking_changes"], bool):
-        raise InputError(path, "shape", "report.has_breaking_changes must be boolean")
-    for i, change in enumerate(changes):
-        require_mapping(change, f"{path}#changes[{i}]")
-        if not isinstance(change.get("manifest"), str) or not change["manifest"]:
-            raise InputError(f"{path}#changes[{i}]", "shape", "manifest must be a nonempty string")
-        if "description" in change and not isinstance(change["description"], str):
-            raise InputError(f"{path}#changes[{i}]", "shape", "description must be a string")
-        if "field" in change and change["field"] is not None and not isinstance(change["field"], str):
-            raise InputError(f"{path}#changes[{i}]", "shape", "field must be a string or null")
-        if change.get("major") is not None and (type(change["major"]) is not int or change["major"] < 0):
-            raise InputError(f"{path}#changes[{i}]", "shape", "major must be a nonnegative integer")
-        if change.get("kind") is not None and change["kind"] not in ("data_product", "canonical_entity"):
-            raise InputError(f"{path}#changes[{i}]", "shape", "unknown contract kind")
-        if change.get("branch_id") is not None:
-            identity = require_mapping(change["branch_id"], f"{path}#changes[{i}].branch_id")
-            if (set(identity) != {"product", "major", "kind"}
-                    or not isinstance(identity["product"], str) or identity["product"] != change["manifest"]
-                    or type(identity["major"]) is not int or identity["major"] < 0
-                    or identity["kind"] not in ("data_product", "canonical_entity")
-                    or change.get("major", identity["major"]) != identity["major"]
-                    or change.get("kind", identity["kind"]) != identity["kind"]):
-                raise InputError(f"{path}#changes[{i}]", "shape", "malformed or inconsistent branch_id")
-        if change.get("change_type") not in ("breaking", "non_breaking", "patch"):
-            raise InputError(f"{path}#changes[{i}]", "shape", "unknown or missing change_type")
-    return report
 
 
 def fail_input(error: InputError, output: str | Path | None = None) -> None:

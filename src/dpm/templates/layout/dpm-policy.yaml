@@ -1,0 +1,8 @@
+# Company requirements that a merge request cannot relax for itself. Example:
+#   sales/orders:
+#     entity: order@1
+#     measurements:
+#       total_amount: {unit: currency, scale: "1", currency_field: currency}
+version: "1.0"
+id: company-policy
+products: {}

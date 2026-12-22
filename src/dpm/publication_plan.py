@@ -55,8 +55,7 @@ def _plan(repo: Path, policy: PublicationPolicy, source: str, checkpoint: Checkp
     if changes.head_source.commit != source:
         raise InputError(source, "publication", "source must be a full exact commit ID")
     _git(repo, "merge-base", "--is-ancestor", checkpoint.source_commit, source)
-    report = ReleaseDecision(changes, published_history=history, consumer_registry=policy.consumer_registry,
-                             full=True).evaluate()
+    report = ReleaseDecision(changes, history, policy.consumer_registry).evaluate()
     if report["status"] != "passed":
         reasons = sorted({item["code"] for item in report["findings"]})
         raise InputError(source, "release_check_failed", ", ".join(reasons) or "full release check refused")

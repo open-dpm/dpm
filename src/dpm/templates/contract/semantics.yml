@@ -1,0 +1,20 @@
+version: "1.1"
+
+# Meaning of numeric fields. Units: currency, count, mass, ratio, duration.
+# measurements:
+#   total_amount: {unit: currency, scale: "1", currency_field: currency}
+measurements: {}
+
+business_terms:
+  - name: "{entity}"
+    definition: "TODO: what the business means by this term"
+
+interpretation:
+  grain: "one record per id"
+  time_basis: "created_at"
+  known_limitations: []
+
+typical_questions: []
+
+ai_hints:
+  default_time_field: "created_at"

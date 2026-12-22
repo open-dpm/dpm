@@ -201,8 +201,9 @@ class ChangeSet:
         self.head = Catalog(self.head_source, base_path, registry_path, allow_missing_roots=True)
         if not self.base.root_present and not self.head.root_present:
             raise InputError(base_path, "discover", "catalogue root is absent from both commits")
-        if registry_path is not None and not self.base.registry_present and not self.head.registry_present:
-            raise InputError(registry_path, "discover", "registry root is absent from both commits")
+        missing = registry_path is not None and not self.base.registry_present and not self.head.registry_present
+        if missing and any(contract.entity_refs for catalog in (self.base, self.head) for contract in catalog.contracts.values()):
+            raise InputError(str(registry_path), "discover", "registry root is absent from both commits")
         self.entries: list[ContractDelta] = []
         for key in sorted(self.base.contracts.keys() | self.head.contracts.keys()):
             old, new = self.base.contracts.get(key), self.head.contracts.get(key)
@@ -225,54 +226,6 @@ class ChangeSet:
             "base_path": self.base.root.as_posix(),
             "registry_path": self.base.registry_root.as_posix() if self.base.registry_root is not None else None,
         }
-
-    def affected_conformers(self) -> list[dict[str, Any]]:
-        changed_entities = set()
-        for entry in self.changed:
-            if entry.branch.kind == "canonical_entity":
-                contract = entry.new or entry.old
-                assert contract is not None
-                changed_entities.add((contract.manifest["metadata"]["name"], entry.branch.major))
-        result = []
-        for entry in self.entries:
-            if entry.branch.kind == "canonical_entity":
-                continue
-            refs = set()
-            for contract in [entry.old, entry.new]:
-                if contract:
-                    refs |= contract.entity_refs
-            affected = refs & changed_entities
-            if affected:
-                result.append({"manifest": entry.branch.product, "major": entry.branch.major,
-                               "entities": [f"{name}@{major}" for name, major in sorted(affected)]})
-        return result
-
-    def match_changes(self, report: dict[str, Any]) -> dict[BranchId, list[dict[str, Any]]]:
-        binding = report.get("comparison")
-        if binding is None:
-            raise InputError("breaking changes report", "snapshot_binding", "unbound report requires explicit standalone-local mode; regenerate a Git report")
-        if binding != self.binding:
-            raise InputError("breaking changes report", "snapshot_binding", "report comparison does not match the selected commits/roots")
-        matched: dict[BranchId, list[dict[str, Any]]] = {}
-        keys = {entry.branch for entry in self.changed}
-        for change in report["changes"]:
-            name = change["manifest"]
-            identity = change.get("branch_id")
-            if not isinstance(identity, dict) or set(identity) != {"product", "major", "kind"}:
-                raise InputError(name, "identity", "bound changes need a structured branch_id")
-            if not isinstance(identity["product"], str) or type(identity["major"]) is not int or identity["kind"] not in ("data_product", "canonical_entity"):
-                raise InputError(name, "identity", "malformed branch_id")
-            key = BranchId(identity["product"], identity["major"], identity["kind"])
-            if (name != key.product or change.get("major", key.major) != key.major
-                    or change.get("kind", key.kind) != key.kind):
-                raise InputError(name, "identity", "change fields disagree with branch_id")
-            candidates = [key] if key in keys else []
-            if len(candidates) != 1:
-                raise InputError(name, "identity", "upstream change target is missing or ambiguous; use namespace/name, major and kind")
-            matched.setdefault(candidates[0], []).append(change)
-        if set(matched) != keys:
-            raise InputError("breaking changes report", "snapshot_binding", "report change coverage does not match the selected changed branches")
-        return matched
 
 
 def declarations(manifest: dict, source: str) -> list[dict[str, Any]]:
