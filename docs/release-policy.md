@@ -136,7 +136,19 @@ semantic_confirmation:
 
 The declared old measurements must match the new normalized measurements. If old grain/time basis was unknown too, `previous_interpretation` must confirm those values. The report says `confirmed_by_declaration`, never observed data. Confirmation cannot override a known change or a corporate requirement. Existing published files remain unchanged.
 
-The built-in `dpm-demo-release-v1` policy requires `orders/orders` to keep `order@1`, and its canonical amount to remain major-currency scale `"1"`. Removing `conforms_to`, changing the reference or introducing v2 cannot disable this requirement. The positive v2 renames `total_amount` to `amount`, keeps `created_at` mapped to `placed_at`, and preserves the measurement. Invalid or noninjective canonical renames fail. Standalone conformance still allows non-demo products without a declaration.
+Company requirements live in `dpm-policy.yaml` in the root of the contracts repository. The path is fixed, so a job option cannot point the check at another file. Without the file there are no company requirements; a malformed file returns `cannot_validate`.
+
+```yaml
+version: "1.0"
+id: acme-release-v1
+products:
+  orders/orders:
+    entity: order@1
+    measurements:                 # optional; canonical attribute names
+      total_amount: {unit: currency, scale: "1", currency_field: currency}
+```
+
+Here every version of `orders/orders` must keep `order@1` and its amount in major currency units. A change has to satisfy the policy of **both** commits. A merge request therefore cannot relax the rules it is checked by: relax the policy in one merge request and use the new freedom in the next. A stricter rule that an already released contract violates is refused before merge. Protect the file with a required reviewer. The report records both policy digests and whether the policy changed. Contracts map canonical names to their own fields through `conforms_to[].rename`; invalid or noninjective renames fail. See the [demo policy](../demo/dpm-policy.yaml).
 
 ## Releases and registered consumers
 

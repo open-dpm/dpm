@@ -273,3 +273,37 @@ class ChangeSet:
         if set(matched) != keys:
             raise InputError("breaking changes report", "snapshot_binding", "report change coverage does not match the selected changed branches")
         return matched
+
+
+def declarations(manifest: dict, source: str) -> list[dict[str, Any]]:
+    """A present empty mapping/list rename is never converted by truthiness."""
+    metadata = manifest.get("metadata", {})
+    refs = metadata.get("conforms_to", [])
+    if not isinstance(refs, list):
+        raise InputError(source, "conformance_shape", "conforms_to must be a list")
+    result = []
+    seen = set()
+    for entry in refs:
+        if (
+            not isinstance(entry, dict)
+            or not isinstance(entry.get("entity"), str)
+            or not ENTITY_REF_RE.fullmatch(entry["entity"])
+        ):
+            raise InputError(
+                source, "conformance_shape", "each declaration needs an exact entity@major"
+            )
+        if entry["entity"] in seen:
+            raise InputError(source, "conformance_shape", "duplicate canonical declaration")
+        seen.add(entry["entity"])
+        rename = entry.get("rename", {})
+        if not isinstance(rename, dict) or any(
+            not isinstance(k, str) or not isinstance(v, str) or not k or not v
+            for k, v in rename.items()
+        ):
+            raise InputError(
+                source,
+                "conformance_shape",
+                "rename must be an object of nonempty field-name strings",
+            )
+        result.append({"entity": entry["entity"], "rename": rename})
+    return result

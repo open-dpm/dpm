@@ -33,6 +33,7 @@ def release_history(git_repo, repo_root):
     shutil.copytree(repo_root / "demo/contracts/orders/v1", root / "demo/contracts/orders/v1")
     (root / "demo/consumers.yml").write_text((repo_root / "demo/consumers.yml").read_text())
     shutil.copytree(repo_root / "examples/canonical", root / "models")
+    shutil.copyfile(repo_root / "demo/dpm-policy.yaml", root / "dpm-policy.yaml")
     consumers = root / "demo/consumers.yml"
     data = load(consumers)
     data["consumers"][1]["version"] = "1.0.0"
@@ -881,6 +882,7 @@ def first_product_history(
 ):
     root, git = git_repo
     shutil.copytree(repo_root / "examples/canonical", root / "models")
+    shutil.copyfile(repo_root / "demo/dpm-policy.yaml", root / "dpm-policy.yaml")
     (root / "demo").mkdir()
     if base_registry:
         dump(root / "demo/consumers.yml", {"version": "1.0", "consumers": []})

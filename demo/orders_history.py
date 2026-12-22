@@ -128,6 +128,7 @@ def baseline(temp):
     shutil.copytree(DEMO.parent / "examples/canonical/order/v1", source / "models/order/v1")
     (source / "contracts").mkdir()
     (source / "contracts/.keep").touch()
+    shutil.copyfile(DEMO / "dpm-policy.yaml", source / "dpm-policy.yaml")
     yaml_file(source / "consumers.yml", {"version": "1.0", "consumers": []})
     anchor = commit(source, "Bootstrap orders demo")
     context = hashlib.sha256(b"orders demo local publication context v1").hexdigest()

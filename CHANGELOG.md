@@ -4,6 +4,10 @@ All notable changes to this project are documented in this file.
 
 ## [Unreleased]
 
+### Changed
+
+- Company release requirements are read from `dpm-policy.yaml` in the contracts repository. The rule for `orders/orders` that was built into DPM is now only part of the demo. A change must satisfy the policy of both compared commits, so a merge request cannot relax its own check.
+
 ## [0.3.1] - 2026-12-02
 
 ### Changed

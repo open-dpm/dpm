@@ -8,12 +8,19 @@ from typing import Any
 
 import yaml
 
-from dpm import avro, semantics, sla, versioning
-from dpm.comparison import RESOURCE_ROLES, BranchId, ChangeSet, Contract, ContractDelta, Version
+from dpm import avro, policy, semantics, sla, versioning
+from dpm.comparison import (
+    RESOURCE_ROLES,
+    BranchId,
+    ChangeSet,
+    Contract,
+    ContractDelta,
+    Version,
+    declarations,
+)
 from dpm.dependencies import ConsumerRegistry, ReleaseId, contract_digest
 from dpm.lib.inputs import InputError, UnsupportedInput
 from dpm.manifest_loader import ManifestLoader
-from dpm.policy import declarations, evidence, requirement
 from dpm.release_history import ReleaseHistory, release_descriptor
 from dpm.validators.validate_conformance import ConformanceValidator
 from dpm.validators.validate_governance import GovernanceValidator
@@ -166,6 +173,8 @@ class ReleaseDecision:
                              "archive catalogs no longer authorize releases; use --published-repo")
         self.comparison = comparison
         self.full = full
+        self.base_policy = policy.load(comparison.base_source)
+        self.head_policy = policy.load(comparison.head_source)
         if published_history is not None and published_repo is not None:
             raise InputError("published history", "published_history", "select one history source")
         self.releases = published_history if published_history is not None else ReleaseHistory(published_repo)
@@ -275,54 +284,46 @@ class ReleaseDecision:
             raise InputError(entry.branch.label, "predecessor", "retired release cannot serve as a supported predecessor")
         return predecessor
 
-    def _fixed_requirements(
+    def _requirements(self, contract: Contract) -> list[policy.Requirement]:
+        """Rules of both commits: a change cannot relax the policy it is checked by."""
+        if contract.branch.kind != "data_product":
+            return []
+        found = [rules.products.get(contract.branch.product)
+                 for rules in (self.base_policy, self.head_policy)]
+        unique = []
+        for item in found:
+            if item is not None and item not in unique:
+                unique.append(item)
+        return unique
+
+    def _policy_issues(
         self, contract: Contract, doc: semantics.Semantics
     ) -> list[dict[str, str]]:
-        required = requirement(contract.branch.product)
-        if required is None:
-            return []
-        found = next(
-            (
-                entry
-                for entry in declarations(contract.manifest, str(contract.path))
-                if entry["entity"] == required["entity"]
-            ),
-            None,
-        )
-        if found is None:
-            return [
-                _issue(
-                    "conformance",
-                    "policy_required_entity",
-                    f"DPM policy requires {required['entity']}",
-                )
-            ]
-        physical = found["rename"].get(required["amount"], required["amount"])
-        currency = found["rename"].get(required["currency"], required["currency"])
-        actual = doc.measurements.get(physical)
-        expected = {
-            "unit": required["unit"],
-            "scale": required["scale"],
-            "currency_field": currency,
-        }
-        if actual is None:
-            return [
-                _issue(
-                    "semantics",
-                    "unit_unknown",
-                    f"declared unit/scale for {physical} is unknown",
-                    "cannot_validate",
-                )
-            ]
-        if actual != expected:
-            return [
-                _issue(
-                    "semantics",
-                    "canonical_unit_mismatch",
-                    f"{required['entity']} requires major-currency scale {required['scale']} for {physical}",
-                )
-            ]
-        return []
+        issues = []
+        declared = {entry["entity"]: entry["rename"]
+                    for entry in declarations(contract.manifest, str(contract.path))}
+        for required in self._requirements(contract):
+            rename = declared.get(required.entity)
+            if rename is None:
+                issues.append(_issue("conformance", "policy_required_entity",
+                                     f"company policy requires {required.entity}"))
+                continue
+            for name, rule in required.measurements.items():
+                physical = rename.get(name, name)
+                expected = dict(rule)
+                if "currency_field" in expected:
+                    currency = expected["currency_field"]
+                    expected["currency_field"] = rename.get(currency, currency)
+                actual = doc.measurements.get(physical)
+                if actual is None:
+                    issues.append(_issue("semantics", "unit_unknown",
+                                         f"declared unit/scale for {physical} is unknown", "cannot_validate"))
+                elif actual != expected:
+                    issues.append(_issue(
+                        "semantics", "canonical_unit_mismatch",
+                        f"company policy for {required.entity} requires {expected['unit']} "
+                        f"with scale {expected['scale']} for {physical}"))
+        return [issue for index, issue in enumerate(issues) if issue not in issues[:index]]
 
     def _static(self, contract: Contract, *, release_policy: bool) -> list[dict[str, str]]:
         issues = []
@@ -357,7 +358,6 @@ class ReleaseDecision:
                     self.comparison.head.registry_root,
                     self.head_loader,
                     product_loader=loader,
-                    enforce_demo_policy=release_policy,
                 ).validate_manifest(contract.path)
                 for finding in conformance.findings:
                     if finding.severity.value == "error":
@@ -367,7 +367,7 @@ class ReleaseDecision:
             elif (
                 contract.manifest.get("metadata", {}).get("conforms_to")
                 or release_policy
-                and requirement(contract.branch.product)
+                and self._requirements(contract)
             ):
                 issues.append(
                     _issue(
@@ -378,7 +378,7 @@ class ReleaseDecision:
                     )
                 )
             if release_policy:
-                issues.extend(self._fixed_requirements(contract, meaning))
+                issues.extend(self._policy_issues(contract, meaning))
         except InputError as error:
             issues.append(_issue(error.stage, error.status, str(error), error.status))
         return issues
@@ -747,7 +747,12 @@ class ReleaseDecision:
             "transition_allowed": self.full and bool(migrations) and overall == "passed",
             "operation": operation,
             "comparison": self.comparison.binding,
-            "policy": evidence(),
+            "policy": {
+                "path": policy.POLICY_PATH.as_posix(),
+                "base": self.base_policy.evidence(),
+                "head": self.head_policy.evidence(),
+                "changed": self.base_policy.digest != self.head_policy.digest,
+            },
             "version_baseline": "published snapshots",
             "published_history": self.releases.evidence(),
             "candidate_releases": candidates,

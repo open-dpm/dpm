@@ -8,8 +8,8 @@ from decimal import Decimal
 from typing import Any
 
 from dpm.avro import is_nullable, logical_type
+from dpm.comparison import declarations
 from dpm.lib.inputs import InputError, UnsupportedInput, parse_yaml, require_mapping
-from dpm.policy import declarations
 
 VERSIONS = {"1.0", "1.1"}
 SECTIONS = {

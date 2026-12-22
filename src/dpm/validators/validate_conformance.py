@@ -36,10 +36,9 @@ from pathlib import Path
 from typing import Any
 
 from dpm.avro import check_types, is_nullable
-from dpm.comparison import Catalog
+from dpm.comparison import Catalog, declarations
 from dpm.lib.inputs import InputError, run_checked
 from dpm.manifest_loader import ManifestLoader
-from dpm.policy import declarations, identity, requirement
 from dpm.selection import (
     add_source_arguments,
     comparison_from_args,
@@ -58,7 +57,7 @@ class ConformanceValidator:
     """Validates data products against canonical entity definitions."""
 
     def __init__(self, registry_base: Path, loader: ManifestLoader | None = None, *,
-                 product_loader: ManifestLoader | None = None, enforce_demo_policy: bool = False) -> None:
+                 product_loader: ManifestLoader | None = None) -> None:
         """Initialize with the canonical registry base directory.
 
         Args:
@@ -69,7 +68,6 @@ class ConformanceValidator:
         self.product_loader = product_loader or self.loader
         self._registry: Catalog | None = None
         self._registry_key: tuple | None = None
-        self.enforce_demo_policy = enforce_demo_policy
 
     def validate_manifest(self, manifest_path: Path) -> ValidationReport:
         report = ValidationReport(manifest_path=str(manifest_path))
@@ -91,10 +89,6 @@ class ConformanceValidator:
         except InputError as error:
             report.add_finding(Finding(rule="conforms_to_malformed", severity=Severity.ERROR, message=error.cause, path="metadata.conforms_to"))
             return
-        required = requirement(identity(manifest)) if self.enforce_demo_policy else None
-        if required and required["entity"] not in {entry["entity"] for entry in conforms_to}:
-            report.add_finding(Finding(rule="policy_required_entity", severity=Severity.ERROR,
-                message=f"DPM policy requires {required['entity']} for {identity(manifest)}", path="metadata.conforms_to"))
         if not conforms_to:
             # Outside the EDM: a plain contract, no conformance to enforce.
             return
