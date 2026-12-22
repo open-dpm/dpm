@@ -6,6 +6,7 @@ All notable changes to this project are documented in this file.
 
 ### Added
 
+- `dpm publish` records accepted versions as release tags from any CI job, without the server-side GitLab gate. Dry run by default. `dpm.yaml` declares the repository layout.
 - Avro checks support `boolean`, `float`, `bytes`, `decimal`, dates and times, `timestamp-micros`, `uuid`, enums, arrays, maps, `fixed` and nested records. DPM refuses pairs that the native Avro checker accepts but readers cannot decode safely, such as a changed decimal scale. See [the profile](docs/avro.md).
 
 ### Changed

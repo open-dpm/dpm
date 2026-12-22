@@ -6,6 +6,7 @@ from __future__ import annotations
 import argparse
 import importlib
 
+from dpm import publish
 from dpm.lib.inputs import InputError, run_checked
 from dpm.selection import add_release_arguments, add_source_arguments
 
@@ -85,6 +86,9 @@ def _build_parser() -> argparse.ArgumentParser:
     for command_parser in [p_check, p_release, p_consumers, p_version]:
         add_release_arguments(command_parser)
 
+    p_publish = sub.add_parser("publish", help="Publish accepted contracts as immutable release tags")
+    publish.add_arguments(p_publish)
+
     return parser
 
 
@@ -95,6 +99,9 @@ def main(argv: list[str] | None = None) -> None:
 
 
 def _run(args: argparse.Namespace, parser: argparse.ArgumentParser) -> None:
+    if args.command == "publish":
+        publish._run(args)
+        return
     modules = {
         "validate": "dpm.validators.validate_manifest",
         "governance": "dpm.validators.validate_governance",

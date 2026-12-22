@@ -150,6 +150,27 @@ products:
 
 Here every version of `orders/orders` must keep `order@1` and its amount in major currency units. A change has to satisfy the policy of **both** commits. A merge request therefore cannot relax the rules it is checked by: relax the policy in one merge request and use the new freedom in the next. A stricter rule that an already released contract violates is refused before merge. Protect the file with a required reviewer. The report records both policy digests and whether the policy changed. Contracts map canonical names to their own fields through `conforms_to[].rename`; invalid or noninjective renames fail. See the [demo policy](../demo/dpm-policy.yaml).
 
+## Publish accepted versions
+
+`dpm publish` turns the current commit of the protected branch into release tags. It plans everything in a disposable clone and, with `--push`, submits the tags and the journal entry as one atomic push. Without `--push` nothing changes.
+
+```sh
+dpm publish --init --push   # once per repository: start the history
+dpm publish                 # show what would be released
+dpm publish --push          # after each accepted merge; safe to retry
+```
+
+Declare a nonstandard layout in `dpm.yaml` in the repository root. These are the defaults:
+
+```yaml
+version: "1.0"
+contracts: contracts
+models: models
+consumers: consumers.yml
+```
+
+The paths are recorded when the history starts, and a later change is refused. Contracts already present at that moment are released with their next version change. The hosting platform decides who may publish: allow only the publishing job to push the `dpm-published` branch and `dpm/releases/*` tags. The [protected GitLab gate](ci-gitlab.md) additionally verifies the exact transaction on the server.
+
 ## Releases and registered consumers
 
 Published releases use annotated Git tags under `refs/tags/dpm/releases/<kind>/<namespace>/<name>/<version>`. A tag directly targets the source commit and contains a JSON `dpm-release-v1` descriptor: exact release identity, full `source_commit`, repository-relative `manifest_path`, bundle digest, bundle-relative file digests, and `canonical_registry`. For a provider with canonical dependencies, that last field freezes `{source_commit, root, tree_oid}` from the same commit. Only the canonical definitions actually referenced by the provider become historical dependencies; standalone canonical tags are not required before a provider's first release. Historical semantic comparison reads the original snapshot; current conformance separately uses the selected HEAD registry.
