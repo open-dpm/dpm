@@ -32,9 +32,35 @@ The intended sequence is: edit the working contract; run `release-check` and rea
 
 A new major declares `predecessor: {product: orders/orders, version: 1.0.0}`. It must resolve to an exact published lower major, which must remain supported in the working catalogue. Its original bundle stays readable at the published commit/path, even after a working directory moves. New minor and major versions reset lower components. Full SemVer identifiers are preserved in release IDs and pins; precedence ignores build metadata. Equal-precedence latest releases are ambiguous and rejected. A build suffix alone is not a version increase. Branch removal, automatic retirement and rewriting released versions are rejected. A new product can have a first release without a predecessor; simultaneous first branches have no proven ordering.
 
-The resource inventory includes schema, semantics, SLA, runbook and physical layout. Physical-layout content is included in the diff and digest; there is no physical-layout compatibility engine.
+The resource inventory includes schema, semantics, SLA, runbook and physical layout. Physical-layout content is included in the diff and digest. DPM compares only the declared Iceberg table, as described below.
 
 `spec_version: "1.0.0"` describes the manifest format. `manifest_version` identifies a contract release. `semantics.version` describes a separate metadata format.
+
+## Iceberg tables
+
+When `physical_layout.yml` names an Iceberg table, `release-check` also decides whether that table can follow the schema change:
+
+```yaml
+iceberg:
+  format_version: 2
+  namespace: ["lake"]
+  table: "orders"
+```
+
+Avro readers and an existing table have different rules. The check applies when the previous and the new version write to the same table.
+
+| Change | Existing table |
+| --- | --- |
+| `int` → `long`, `float` → `double`, larger decimal precision with the same scale | Allowed |
+| Any other type change, including another decimal scale | Refused |
+| New optional column with a `null` default | Allowed |
+| New column with a non-null default | Refused for format versions 1 and 2: older rows would read `null`. Allowed for version 3 |
+| New required column without a default; optional column becomes required | Refused |
+| Removed or renamed column | Refused: the supported version still reads it |
+
+A refusal has the code `table_cannot_follow`. For a new major, name a separate table, for example `orders_v2`; the old table then stays unchanged for its readers. These rules follow the [Iceberg specification](https://iceberg.apache.org/spec/#schema-evolution). Columns are matched by name, as sinks usually do. Even an allowed table change can break Avro readers, so both checks must pass.
+
+The check reads declarations and does not connect to a catalog. It does not verify what your engine supports; support for format version 3 defaults differs between engines. `dpm check` also refuses decimals with more than 38 digits for an Iceberg table.
 
 ## Declared SLA changes
 

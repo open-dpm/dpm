@@ -155,10 +155,13 @@ def check_installed_cli(cli: Path, source: Path, outside: Path, work: Path, env:
         passed.append(name)
 
     help_text = run([str(cli), "--help"], outside, env)
-    require("help", all(name in help_text for name in ("init", "check", "release-check", "publish", "graph")))
+    require("help", all(name in help_text for name in ("init", "check", "release-check", "publish", "export", "graph")))
     examples = ["--contracts", "examples", "--models", "examples/canonical"]
     require("examples", dpm("check", *examples)["status"] == "passed")
     require("graph", bool(dpm("graph", *examples, "--format", "json")["products"]))
+    exported = outside / "orders.odcs.yaml"
+    run([str(cli), "export", "odcs", "examples/orders/orders", "--output", str(exported)], outside, env)
+    require("odcs_export", "apiVersion: v3.2.0" in exported.read_text())
     manifest = outside / "examples/orders/orders/manifest.yaml"
     original = manifest.read_text()
     manifest.write_text(original.rstrip() + "\nquality_rules: null\n")

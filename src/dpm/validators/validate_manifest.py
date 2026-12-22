@@ -158,7 +158,7 @@ def validate_required_fields(file_path: Path, manifest: dict | None = None, load
         # Validate that the referenced file exists
         schema_file_ref = schema.get("file", "")
         schema_file_path = loader.resource(file_path, schema_file_ref)
-        avro_schema = loader.load_avro_schema(schema_file_path)
+        avro_schema = loader.load_schema(manifest, file_path)
         for required in ("type", "name", "fields"):
             if required not in avro_schema:
                 errors.append(f"Avro schema missing '{required}' field")
@@ -280,7 +280,7 @@ def validate_naming_conventions(file_path: Path, manifest: dict | None = None, l
     if "file" in schema:
         schema_file_ref = schema.get("file", "")
         schema_file_path = loader.resource(file_path, schema_file_ref)
-        avro_schema = loader.load_avro_schema(schema_file_path)
+        avro_schema = loader.load_schema(manifest, file_path)
         if "type" not in avro_schema or "fields" not in avro_schema:
             # validate_required_fields already reports missing header values.
             # There is no field traversal to perform until they are supplied.
@@ -364,10 +364,6 @@ def validate_manifest(file_path: Path, loader: ManifestLoader | None = None) -> 
 
     loader = loader or ManifestLoader()
     manifest = loader.load_manifest(file_path)
-    if manifest.get("schema", {}).get("format", "avro") != "avro":
-        from dpm.lib.inputs import UnsupportedInput
-        raise UnsupportedInput(loader.source.label(file_path), "avro_profile", "only Avro schemas are supported by this check")
-
     all_errors.extend(validate_required_fields(file_path, manifest, loader))
     all_errors.extend(validate_naming_conventions(file_path, manifest, loader))
     all_errors.extend(validate_version_format(file_path, manifest))

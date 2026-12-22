@@ -28,7 +28,7 @@ metadata:
 
 schema:
   file: "./schema.avsc"
-  format: "avro"  # supported types: docs/avro.md; use decimal for money
+  format: "avro"  # or odcs; supported types: docs/avro.md; use decimal for money
 
 semantics:
   file: "./semantics.yml"

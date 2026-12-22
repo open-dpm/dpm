@@ -11,7 +11,7 @@ import sys
 from pathlib import Path
 from typing import Any
 
-from dpm import selection, sla
+from dpm import iceberg, selection, sla
 from dpm.comparison import Catalog
 from dpm.lib.inputs import InputError, UnsupportedInput, write_json
 from dpm.manifest_loader import ManifestLoader
@@ -64,6 +64,18 @@ def _sla(path: Path, loader: ManifestLoader) -> list[dict[str, str]]:
     return []
 
 
+def _iceberg(path: Path, loader: ManifestLoader) -> list[dict[str, str]]:
+    manifest = loader.load_manifest(path)
+    reference = manifest.get("physical_layout", {}).get("file")
+    if reference is None or not reference.endswith((".yml", ".yaml")):
+        return []
+    resource = loader.resource(path, reference)
+    if iceberg.table(loader.source.text(resource), loader.source.label(resource)) is None:
+        return []
+    problems = iceberg.representation(loader.load_manifest_avro(manifest, path).fields)
+    return [issue("iceberg", "column_not_representable", problem) for problem in problems]
+
+
 def inspect(path: Path, loader: ManifestLoader, models: Path | None,
             models_loader: ManifestLoader | None = None) -> list[dict[str, str]]:
     """All findings for one contract; unreadable input does not hide the other checks."""
@@ -84,6 +96,7 @@ def inspect(path: Path, loader: ManifestLoader, models: Path | None,
         lambda: _reported("governance", GovernanceValidator(path.parent, loader).validate_manifest(path)),
         conformance,
         lambda: _sla(path, loader),
+        lambda: _iceberg(path, loader),
     ):
         try:
             found = step()

@@ -7,6 +7,8 @@ All notable changes to this project are documented in this file.
 ### Added
 
 - Declared measurements support count, mass, ratio and duration in addition to currency.
+- `dpm export odcs` writes a contract as ODCS 3.2.0. A contract can also use an ODCS file as its schema with `schema.format: odcs`. See [Working with ODCS](docs/odcs.md).
+- `dpm release-check` refuses a schema change that the Iceberg table named in `physical_layout.yml` cannot follow, such as a non-null default in format version 2. See [Iceberg tables](docs/release-policy.md#iceberg-tables).
 - `dpm init` creates the repository layout, a contract or a canonical model without overwriting files.
 - `dpm publish` records accepted versions as release tags from any CI job, without the server-side GitLab gate. Dry run by default. `dpm.yaml` declares the repository layout.
 - Avro checks support `boolean`, `float`, `bytes`, `decimal`, dates and times, `timestamp-micros`, `uuid`, enums, arrays, maps, `fixed` and nested records. DPM refuses pairs that the native Avro checker accepts but readers cannot decode safely, such as a changed decimal scale. See [the profile](docs/avro.md).
@@ -21,6 +23,7 @@ All notable changes to this project are documented in this file.
 
 ### Removed
 
+- The unused format-neutral schema prototype in `dpm.schema`.
 - The controller of the original GitLab stand (`dev/gitlab-local/integration.py`), the obsolete `ci-check.py` and the `pydantic` dependency. The gate, the CI agent and the kit remain.
 
 ## [0.3.1] - 2026-12-02

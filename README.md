@@ -155,6 +155,7 @@ examples/orders/orders/
 | `dpm check` | Check structure, governance, SLA and conformance to canonical models |
 | `dpm release-check` | Decide whether a change can be released: version, compatibility, meaning, SLA, consumers |
 | `dpm publish` | Record accepted versions as release tags (dry run without `--push`) |
+| `dpm export odcs` | Write a contract as an Open Data Contract Standard document |
 | `dpm graph` | Render products and canonical models as Mermaid or JSON |
 
 DPM reads the directory layout from [`dpm.yaml`](docs/release-policy.md#publish-accepted-versions) and company requirements from [`dpm-policy.yaml`](docs/release-policy.md#declared-measurement-meaning).
@@ -200,20 +201,21 @@ dpm check
 
 Existing files are never overwritten. Continue with the [getting-started guide](docs/getting-started.md).
 
-## DPM vs data contracts (ODCS)
+## DPM and ODCS
 
-A "data contract" — as captured by the [Open Data Contract Standard (ODCS)](https://github.com/bitol-io/open-data-contract-standard) — describes the interface between a producer and its consumers. DPM versions the schema, declared business semantics, SLA, ownership and related product documentation. The configured release checks evaluate version changes and supported governance rules in CI. Operational adoption and retirement are decisions for the participating teams.
+The [Open Data Contract Standard (ODCS)](https://github.com/bitol-io/open-data-contract-standard) describes a contract in one YAML format. DPM checks how contracts change and who is affected. The two work together: DPM [exports ODCS 3.2.0 and accepts ODCS schemas](docs/odcs.md).
 
-| Concept | ODCS | DPM |
+| Question | ODCS 3.2 describes | DPM adds |
 |---------|------|-----|
-| Schema | `schema` | `schema.avsc` (Avro) |
-| SLA | `slaProperties` | `sla.yml` |
-| Ownership | `team` / roles | `metadata.owner` + `CODEOWNERS` |
-| Versioning | `version` | `manifest_version` (SemVer) + breaking-change detection |
-| Business semantics | — | `semantics.yml` |
-| Physical layout | — | `physical_layout.yml` |
-| Operational runbook | — | `runbook.md` |
-| Canonical / enterprise model conformance | — | `conforms_to` + `dpm check` |
+| Structure | `schema` with logical and physical types | Avro reader/writer checks in both directions |
+| Meaning | `businessName`, `synonyms`, `context` | Declared unit, scale and time basis, compared between versions |
+| Shared model | Links to definitions | `conforms_to` checked against a canonical model |
+| Service level | `slaProperties` | Refusal of a weakened promise inside a major version |
+| Versions | `version` | The required version, computed from the published history |
+| Consumers | — | Registered consumers pinned to exact versions |
+| Storage | `servers`, `physicalName`, partitioning | Whether an Iceberg table can follow the change |
+
+ODCS also covers things DPM does not: data quality rules, prices, roles and connection details. This table compares the format itself with the DPM tool; other ODCS tools have checks of their own.
 
 ## License
 

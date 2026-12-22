@@ -15,7 +15,8 @@ from pathlib import Path
 from typing import Any
 
 from dpm.avro import AvroDocument, loads
-from dpm.lib.inputs import InputError, UnsupportedInput, parse_json_value
+from dpm.lib.inputs import InputError, parse_json_value
+from dpm.schema import load, schema_format
 from dpm.sources import LocalSource, Source
 
 REMOVED_QUALITY_RULES_MESSAGE = (
@@ -114,11 +115,24 @@ class ManifestLoader:
 
     def load_manifest_avro(self, manifest: dict[str, Any], manifest_path: Path) -> AvroDocument:
         declaration = manifest.get("schema", {})
-        if declaration.get("format", "avro") != "avro":
-            raise UnsupportedInput(self.source.label(manifest_path), "avro_profile", "only Avro schemas are supported by this check")
+        chosen = schema_format(declaration, self.source.label(manifest_path))
         if not declaration.get("file"):
             raise InputError(self.source.label(manifest_path), "shape", "schema.file is required to read native Avro fields")
-        return self.load_avro_document(self.resource(manifest_path, declaration["file"]))
+        path = self.resource(manifest_path, declaration["file"])
+        if chosen == "avro":
+            return self.load_avro_document(path)
+        self._check_root(path)
+        key = (*self.source.cache_key(path), declaration.get("object"))
+        if key not in self._avro_cache:
+            self._avro_cache[key] = load(self.source.text(path), declaration, self.source.label(path))
+        return self._avro_cache[key]
+
+    def load_schema(self, manifest: dict[str, Any], manifest_path: Path) -> dict[str, Any]:
+        """The declared schema as Avro JSON; a missing Avro header stays a finding."""
+        declaration = manifest["schema"]
+        if schema_format(declaration, self.source.label(manifest_path)) == "avro":
+            return self.load_avro_schema(self.resource(manifest_path, declaration.get("file", "")))
+        return copy.deepcopy(self.load_manifest_avro(manifest, manifest_path).raw)
 
     def load_avro_document(self, path: Path) -> AvroDocument:
         self._check_root(path)

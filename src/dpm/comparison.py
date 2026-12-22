@@ -9,6 +9,7 @@ from pathlib import Path
 from typing import Any
 
 from dpm.lib.inputs import InputError, parse_json_value, parse_yaml
+from dpm.schema import schema_format
 from dpm.sources import GitSource, Source
 
 NAME_RE = re.compile(r"[a-z][a-z0-9]*(?:_[a-z0-9]+)*\Z")
@@ -94,7 +95,8 @@ class Contract:
             resource_path = source.resource(path, reference)
             text = source.text(resource_path)
             if role == "schema":
-                parse_json_value(text, source.label(resource_path))
+                chosen = schema_format(manifest.get("schema", {}), source.label(path))
+                (parse_yaml if chosen == "odcs" else parse_json_value)(text, source.label(resource_path))
             elif role == "semantics" or (role in ("sla", "physical_layout") and resource_path.suffix in (".yml", ".yaml")):
                 parse_yaml(text, source.label(resource_path))
             resources[role] = Resource(resource_path, text)

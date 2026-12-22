@@ -7,7 +7,7 @@ from typing import Any
 
 import yaml
 
-from dpm import avro, policy, semantics, sla, versioning
+from dpm import avro, iceberg, policy, schema, semantics, sla, versioning
 from dpm.check import input_issue, inspect, issue, status
 from dpm.comparison import (
     RESOURCE_ROLES,
@@ -32,10 +32,6 @@ def _document(contract: Contract) -> avro.AvroDocument:
             "unsupported manifest spec_version",
         )
     declaration = contract.manifest.get("schema", {})
-    if declaration.get("format", "avro") != "avro":
-        raise UnsupportedInput(
-            contract.source.label(contract.path), "avro_profile", "only Avro is supported"
-        )
     resource = contract.resources.get("schema")
     if not resource:
         raise UnsupportedInput(
@@ -43,7 +39,14 @@ def _document(contract: Contract) -> avro.AvroDocument:
             "avro_profile",
             "release policy requires schema.file",
         )
-    return avro.loads(resource.text, contract.source.label(resource.path))
+    return schema.load(resource.text, declaration, contract.source.label(resource.path))
+
+
+def _table(contract: Contract) -> iceberg.Table | None:
+    resource = contract.resources.get("physical_layout")
+    if resource is None or resource.path.suffix not in (".yml", ".yaml"):
+        return None
+    return iceberg.table(resource.text, contract.source.label(resource.path))
 
 
 def _meaning(contract: Contract, document: avro.AvroDocument) -> semantics.Semantics:
@@ -143,6 +146,9 @@ def _schema_minimum(
         elif avro.logical_identity(previous["type"]) != avro.logical_identity(current["type"]):
             minimum = "major"
             reasons.append(f"logical annotation changed for {name}")
+        elif avro.value_limits(previous["type"]) != avro.value_limits(current["type"]):
+            minimum = "major"
+            reasons.append(f"declared value limits changed for {name}; readers may rely on them")
         elif previous["shape"] != current["shape"]:
             minimum = versioning.maximum(minimum, "minor")
             reasons.append(f"type declaration changed for {name}")
@@ -454,6 +460,12 @@ class ReleaseDecision:
                         reason="legacy document has no declared measurement policy; no equivalence is claimed",
                     )
                 result["semantics"] = meaning
+                target = _table(current)
+                evolution = iceberg.compare(_table(predecessor) if target else None, target,
+                                            old_doc.fields, new_doc.fields)
+                result["iceberg"] = evolution
+                issues.extend(issue("iceberg", "table_cannot_follow", f"{evolution['table']}: {problem}")
+                              for problem in evolution["problems"])
                 for error in meaning["errors"]:
                     result_state = (
                         meaning["status"]

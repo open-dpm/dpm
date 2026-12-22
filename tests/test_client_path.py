@@ -32,7 +32,7 @@ def client(tmp_path):
                                 env=environment, capture_output=True, text=True)
         assert result.returncode == code, result.stdout + result.stderr
         assert "Traceback" not in result.stderr
-        return json.loads(output.read_text()) if extra else result.stdout
+        return yaml.safe_load(output.read_text()) if extra else result.stdout
 
     git("init", "-q", "--bare", "--initial-branch=main", str(remote), cwd=tmp_path)
     git("clone", "-q", str(remote), str(work), cwd=tmp_path)
@@ -92,6 +92,16 @@ def test_from_init_to_consumer_migration(client):
     merge()
     dpm("publish", "--push")
 
+    # Readers accept this optional field, but the table cannot give old rows its default.
+    edit(first / "schema.avsc", lambda data: data["fields"].append(
+        {"name": "channel", "type": ["string", "null"], "default": "web"}))
+    bump(first, "1.1.0")
+    propose("default for older rows")
+    report = dpm("release-check", code=1)["contracts"][0]
+    assert report["compatibility"]["status"] == "compatible" and report["version_valid"]
+    assert [item["code"] for item in report["findings"]] == ["table_cannot_follow"]
+    git("reset", "-q", "--hard", "origin/main")
+
     # An incompatible change inside v1 is refused and names the reader it breaks.
     edit(first / "schema.avsc", lambda data: data["fields"][0].update(name="stock_id"))
     bump(first, "1.1.0")
@@ -109,6 +119,10 @@ def test_from_init_to_consumer_migration(client):
     edit(second / "schema.avsc", lambda data: data["fields"][0].update(name="stock_id"))
     edit(second / "manifest.yaml", lambda data: data.update(
         manifest_version="2.0.0", predecessor={"product": "warehouse/stock", "version": "1.0.0"}))
+    propose("stock 2.0.0 in the table of v1")
+    findings = dpm("release-check", code=1)["contracts"][0]["findings"]
+    assert {item["code"] for item in findings} == {"table_cannot_follow"}
+    edit(second / "physical_layout.yml", lambda data: data["iceberg"].update(table="stock_v2"))
     propose("stock 2.0.0")
     assert dpm("release-check")["release_allowed"]
     merge()
@@ -118,6 +132,53 @@ def test_from_init_to_consumer_migration(client):
     propose("planning moves to 2.0.0")
     report = dpm("release-check")
     assert report["transition_allowed"] and report["consumer_migrations"][0]["id"] == "planning"
+
+
+def test_odcs_schema_follows_the_same_release_rules(client):
+    work, dpm, propose, merge, git = client
+    dpm("publish", "--init", "--push")
+    dpm("init", "warehouse/stock", "--team", "warehouse", "--email", "stock@example.com")
+    propose("stock 1.0.0")
+    merge()
+    dpm("publish", "--push")
+    folder = work / "contracts/warehouse/stock/v1"
+    (work / "consumers.yml").write_text(yaml.safe_dump({"version": "1.0", "consumers": [{
+        "id": "planning", "product": "warehouse/stock", "version": "1.0.0",
+        "team": "planning", "contact": "planning@example.com"}]}))
+    propose("planning reads 1.0.0")
+    merge()
+    dpm("publish", "--push")
+
+    # Replacing Avro by the exported ODCS file keeps the same record.
+    dpm("export", "odcs", "contracts/warehouse/stock/v1")
+    (work.parent / "report.json").rename(folder / "contract.yaml")
+    (folder / "schema.avsc").unlink()
+    edit(folder / "manifest.yaml", lambda data: data.update(schema={"file": "contract.yaml", "format": "odcs"}))
+    bump(folder, "1.0.1")
+    propose("schema as ODCS")
+    report = dpm("release-check")["contracts"][0]
+    assert report["minimum_bump"] == "patch" and report["compatibility"]["status"] == "compatible"
+    merge()
+    dpm("publish", "--push")
+
+    def field(**extra):
+        return lambda data: data["schema"][0]["properties"].append({"name": "note", "logicalType": "string", **extra})
+
+    edit(folder / "contract.yaml", field(logicalTypeOptions={"maxLength": 100}))
+    propose("optional note without a new version")
+    report = dpm("release-check", code=1)["contracts"][0]
+    assert (report["minimum_bump"], report["suggested_version"]) == ("minor", "1.1.0")
+    bump(folder, "1.1.0")
+    propose("optional note")
+    dpm("release-check")
+    merge()
+    dpm("publish", "--push")
+
+    edit(folder / "contract.yaml", lambda data: data["schema"][0]["properties"][-1]["logicalTypeOptions"].update(maxLength=500))
+    bump(folder, "1.2.0")
+    propose("longer notes")
+    report = dpm("release-check", code=1)["contracts"][0]
+    assert report["minimum_bump"] == "major" and "value limits changed for note" in str(report["findings"])
 
 
 def test_change_cannot_move_contracts_out_of_the_check(client):

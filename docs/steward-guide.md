@@ -68,6 +68,7 @@ The platform team verifies protection for the target branch, publication checkpo
 | `conformance_type_mismatch` / `conformance_nullable_attribute` | the field exists but its type is incompatible or nullable for a mandatory attribute | fix the field type / make it non-nullable |
 | `conforms_to_unresolved_version` | the selected registry cannot resolve this entity major | verify the registry, entity name and major, then agree on a migration if needed |
 | `no manifest.yaml found in this directory` | the selected directory contains no contracts | check `contracts` in `dpm.yaml` and where the manifest was saved |
+| `table_cannot_follow` | the Iceberg table cannot take this schema change | for a new major, name a separate table in `physical_layout.yml`; see [Iceberg tables](release-policy.md#iceberg-tables) |
 | `publication history is not initialized` | the repository has no published history yet | run `dpm publish --init --push` once from `main` |
 
 ---

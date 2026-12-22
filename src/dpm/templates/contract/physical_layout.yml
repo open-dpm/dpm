@@ -1,6 +1,8 @@
 # How the data is stored in the lake. Edited by data engineers.
 version: "1.0"
 
+# release-check verifies that this table can follow schema changes.
+# A new major version needs its own table name.
 iceberg:
   format_version: 2
   namespace: ["{namespace}"]

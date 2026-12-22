@@ -1,7 +1,6 @@
 """Native Apache Avro validation and reader/writer checks for DPM's verified profile.
 
-File I/O belongs to Source. The format-neutral prototype in dpm.schema remains
-independent; its normalized representation is not a compatibility oracle.
+File I/O belongs to Source. Other schema formats are converted to this profile.
 """
 
 from __future__ import annotations
@@ -38,25 +37,25 @@ TIMESTAMPS = {"timestamp-millis", "timestamp-micros"}
 MAX_DEPTH = 32
 
 
-def _is_null(native_type: Any) -> bool:
+def is_null(native_type: Any) -> bool:
     return native_type == "null" or isinstance(native_type, dict) and native_type.get("type") == "null"
 
 
 def is_nullable(native_type: Any) -> bool:
     """Avro nullability depends on union branches, never default or required."""
-    return isinstance(native_type, list) and any(_is_null(item) for item in native_type)
+    return isinstance(native_type, list) and any(is_null(item) for item in native_type)
 
 
 def logical_type(native_type: Any) -> str | None:
     if isinstance(native_type, list):
-        return next((logical_type(item) for item in native_type if not _is_null(item)), None)
+        return next((logical_type(item) for item in native_type if not is_null(item)), None)
     return native_type.get("logicalType") if isinstance(native_type, dict) else None
 
 
 def value_type(native_type: Any) -> Any:
     """The declared type behind a nullable union and an annotated primitive."""
     if isinstance(native_type, list):
-        values = [item for item in native_type if not _is_null(item)]
+        values = [item for item in native_type if not is_null(item)]
         return value_type(values[0]) if len(values) == 1 else None
     if isinstance(native_type, dict) and isinstance(native_type.get("type"), (dict, list)):
         return value_type(native_type["type"])
@@ -67,6 +66,12 @@ def kind(native_type: Any) -> str | None:
     """Avro type name behind a nullable union, e.g. ``bytes`` for a decimal."""
     declared = value_type(native_type)
     return declared.get("type") if isinstance(declared, dict) else declared
+
+
+def value_limits(native_type: Any) -> Any:
+    """Length, range and format limits carried over from ODCS."""
+    declared = value_type(native_type)
+    return declared.get("valueLimits") if isinstance(declared, dict) else None
 
 
 def is_numeric(native_type: Any) -> bool:
@@ -157,8 +162,8 @@ def _profile_type(native_type: Any, path: str, problems: list[str], source: str 
         problems.append(f"{path}: nesting deeper than {MAX_DEPTH} levels is unsupported")
         return
     if isinstance(native_type, list):
-        nonnull = [part for part in native_type if not _is_null(part)]
-        if any(isinstance(part, dict) and _is_null(part) and "logicalType" in part for part in native_type):
+        nonnull = [part for part in native_type if not is_null(part)]
+        if any(isinstance(part, dict) and is_null(part) and "logicalType" in part for part in native_type):
             problems.append(f"{path}: logical annotations on null are unsupported")
         if len(native_type) != 2 or len(nonnull) != 1:
             problems.append(f"{path}: only a two-branch nullable union is supported")
@@ -237,7 +242,7 @@ def _reading_problems(writer: Any, reader: Any, path: str) -> list[str]:
 
     Each rule is backed by a binary fixture in tests/test_avro.py.
     """
-    if _is_null(writer) or _is_null(reader):
+    if is_null(writer) or is_null(reader):
         return []
     if logical_identity(writer) != logical_identity(reader):
         return [f"{path}: logical type differs: {logical_identity(writer)} -> {logical_identity(reader)}"]
