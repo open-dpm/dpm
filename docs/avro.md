@@ -43,21 +43,19 @@ aliases and defaults matching a union branch. These restrictions concern the
 checked Python [reader](https://github.com/apache/avro/blob/release-1.12.2/lang/py/avro/io.py)
 and [checker](https://github.com/apache/avro/blob/release-1.12.2/lang/py/avro/compatibility.py).
 
-`breaking-changes` reports both pairs:
+`release-check` reports both pairs:
 
 - **backward:** old writer → new reader;
 - **forward:** new writer → old reader.
 
 Both are required for a paired branch. A new enum symbol is therefore a breaking change: existing readers cannot decode it. Version rules also cover fields of nested records, arrays and maps. Either incompatibility fails
-the check with nonzero exit. Unsupported or unavailable checks cannot be consumed
-as completed change reports. An unchanged comparison has no new pair to evaluate;
+the check with nonzero exit. An unchanged comparison has no new pair to evaluate;
 an added or removed branch has no pair and does not establish lifecycle safety.
 
 Field/metadata changes and defaults appear separately from these pairs.
 `business_semantics: not_evaluated` means successful reading does not establish
-unchanged business meaning. Version/risk functions remain a separate DPM
-classification layer. This check does not authorize release or implement the
-later lifecycle, units and consumer-pin policies.
+unchanged business meaning; the [release rules](release-policy.md) check units,
+versions and consumers on top of it.
 
 Conformance uses the same native input: **product writes, canonical reads**.
 Canonical policy additionally rejects nullable products for mandatory attributes
@@ -67,5 +65,4 @@ than treated as ordinary type mismatches.
 Git input and cache keys retain the pinned Source/commit/path/blob. The wrapper
 accepts content plus a source label and performs no file I/O. Legacy inline
 `required`/`constraints` fields are not silently translated into Avro: use
-`schema.file` with a complete record for compatibility checking. Descriptive
-legacy Python helpers remain available.
+`schema.file` with a complete record for compatibility checking.

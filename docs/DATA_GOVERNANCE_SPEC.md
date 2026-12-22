@@ -70,7 +70,7 @@ Products tagged `critical` or `tier-1` additionally require an `on_call` link, a
 ### Canonical model conformance (EDM)
 A product may opt in to the Enterprise Data Model by declaring the canonical entities it
 represents (`metadata.conforms_to: [{entity: "name@MAJOR", rename: {...}}]`). For each one,
-`dpm validate-conformance` resolves the entity from the canonical registry and requires the
+`dpm check` resolves the entity from the canonical registry and requires the
 product schema to carry every **mandatory** canonical attribute (the entity's non-nullable
 fields), under its physical name, with a compatible, non-nullable type
 (`conformance_missing_attribute`, `conformance_type_mismatch`, `conformance_nullable_attribute`).
@@ -85,8 +85,7 @@ entity model (DMBOK Enterprise Data Model). Full workflow: [canonical-model.md](
 - **MINOR** — addition of a nullable field with a supported default that remains readable in both Avro directions.
 - **PATCH** — documentation/metadata only.
 
-`dpm breaking-changes` compares Avro schemas across a git diff and `dpm suggest-version`
-/ `check_version_bump` verify that the version bump matches the detected change. The protected release check refuses a breaking change inside an existing major.
+`dpm release-check` compares two commits, reports the required version and refuses a breaking change inside an existing major.
 
 ### A breaking change is a lifecycle, not an in-place edit
 

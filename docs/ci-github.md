@@ -12,10 +12,10 @@ smokes outside the checkout, without dev or build dependencies.
 The runtime includes the pinned Avro engine. Installed probes perform binary
 reader/writer decoding with a new default and refuse invalid defaults and unknown
 logical types; [the supported profile](avro.md) describes the implementation limits.
-Installed snapshot checks use a real Git repository with an arbitrary catalogue
-layout and schema filename, then delete its working files. They run the change
-producer, five snapshot commands and three bound-report consumers from another
-directory.
+Installed commands then work from another directory on a real bare remote with an
+arbitrary layout and schema filename: `init`, `check`, `publish`, a separate major, a
+consumer migration, and refusals of a weaker SLA and a changed unit. The last decision
+runs after the working files are deleted.
 
 To repeat locally with either Python version, create a dedicated temporary venv:
 
@@ -41,5 +41,5 @@ After checking out your contract repository, add these job steps to install the 
 
 ```yaml
 - run: pip install "dpm @ git+https://github.com/open-dpm/dpm.git@v0.3.1"
-- run: dpm validate --all --base-path manifests
+- run: dpm check --contracts manifests
 ```

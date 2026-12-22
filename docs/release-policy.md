@@ -1,21 +1,21 @@
 # Versions, declared meaning and consumer dependencies
 
-`dpm check-release` checks a proposed change using two immutable Git commits. It combines structure, governance, Avro compatibility, declared measurement meaning, canonical requirements, versions, supported branches and registered consumer pins. `passed` means those **local checks** passed. Protected CI and publication are separate deployment steps; the command does not publish anything or inspect databases.
+`dpm release-check` decides whether a proposed change can be released. It compares two immutable Git commits and combines structure, governance, Avro compatibility, declared measurement meaning, canonical requirements, versions, supported branches and registered consumer pins. The command does not publish anything or inspect databases.
 
 ```sh
-dpm check-release --repo-path . --base-ref BASE_COMMIT --head-ref HEAD_COMMIT \
-  --base-path demo/contracts --registry-path examples/canonical \
-  --published-repo /path/to/published.git --consumer-registry demo/consumers.yml \
-  --output release-report.json
+dpm release-check                     # HEAD against origin/main
+dpm release-check --base-ref BASE_COMMIT --head-ref HEAD_COMMIT --output release-report.json
 ```
 
-Keep one working directory per supported major, for example `contracts/orders/v1/`. PATCH and MINOR edit that directory; no release directories or copied bundles are required. Contract inputs and consumer registries come from the selected commits, so dirty or deleted working files do not change the result. The explicitly selected published repository supplies immutable historical Git objects through the descriptor format below. It may be the same complete local repository or a separate bare repository; the checker does not fetch objects.
+Contracts, models and consumer registrations are read from the selected commits, so dirty or deleted working files do not change the result. Published versions come from the remote (`--remote`, default `origin`) in a disposable clone. A remote without a started history is refused rather than treated as a first release. `--published-repo` selects an already prepared history instead, for example inside the protected gate.
 
-The MR base/head pair identifies the proposed changes and consumer transitions. Version checks compare HEAD against the **last published release of each major**, including accumulated unpublished changes before the MR base. Candidates comprise MR-touched branches plus pending changes to already published branches. Untouched never-published drafts are excluded. Selecting a different catalogue root changes the discovery scope; it does not prove that newly discovered drafts were previously published.
+The directories come from `dpm.yaml`. A change that moves them is refused with `layout_changed`, because contracts could otherwise leave the check unnoticed.
 
-The intended sequence is: edit the working contract; run `suggest-version --published-repo ...`; have the author confirm the number in `manifest_version`; run `check-release`; merge; publish the accepted exact commit through a trusted publisher; then migrate consumer pins. The CLI checks the candidate. In the [self-managed GitLab integration](ci-gitlab.md), a protected main-branch job publishes the accepted commit automatically. A candidate is not a published version and cannot be pinned by a consumer.
+Keep one working directory per supported major, for example `contracts/orders/v1/`. PATCH and MINOR edit that directory; past releases need no copied folders.
 
-`check-version`, Git `suggest-version` and Git `analyze-impact` use the same internal decision. An optional `--breaking-changes-file` must match the selected commits, roots and changed branches. Its classifications are rechecked against source contents. These commands provide narrower results and never grant release permission. Local `suggest-version --local` and the Python impact adapter are descriptive previews based on supplied reports/lineage.
+The base/head pair identifies the proposed changes and consumer transitions. Version checks compare HEAD against the **last published release of each major**, including accumulated unpublished changes before the base. Candidates comprise touched branches plus pending changes to already published branches. Untouched never-published drafts are excluded.
+
+The intended sequence is: edit the working contract; run `release-check` and read `suggested_version`; confirm the number in `manifest_version`; merge; [publish](#publish-accepted-versions); then migrate consumer pins. A candidate is not a published version and cannot be pinned by a consumer.
 
 ## Version rules
 
@@ -92,18 +92,12 @@ not automatically classified. A first release validates supported values without
 claiming compatibility with a predecessor. Canonical entities without SLA remain
 exempt; a data product still requires its SLA resource.
 
-All Git version/suggestion/impact/full checks use this one calculation. Reports
-include `sla.profile`, `status`, `changes`, `minimum_bump`, `reasons` and source
+Reports include `sla.profile`, `status`, `changes`, `minimum_bump`, `reasons` and source
 bindings. An unclassified SLA gets no suggested safe version. Full checks also
 validate unchanged current and registered historical contracts through each
 contract's own immutable source. A pin's invalid SLA cannot be hidden by fixing
-the working file. Local descriptive previews and `breaking-changes` alone do not
-grant release permission.
-
-Unavailable suggestions are counted separately from classified version bumps.
-Suggestions and impact keep unclassified SLA changes unknown instead of labelling
-them PATCH. Removing a required data-product SLA must be fixed before a version
-can be recommended, including in the narrow version commands.
+the working file. Removing a required data-product SLA must be fixed before a
+version can be recommended.
 
 ## Declared measurement meaning
 
@@ -186,7 +180,7 @@ Published releases use annotated Git tags under `refs/tags/dpm/releases/<kind>/<
 
 The read-only checker returns `candidate_releases` descriptors after a successful full check. It creates no tags and changes no versions. The selected history must contain complete objects; shallow repositories, lightweight release tags, malformed descriptors, conflicting exact canonical snapshots and missing objects are rejected. This first profile limits the namespace to 1,024 releases and each descriptor to 64 KiB. It accepts unsigned JSON tag messages; signing and publisher integration remain deployment work.
 
-`--published-repo` is an explicit **local trust selection**, not evidence of a trusted remote or protected tags. The report binds the selected repository, frozen ref inventory digest, tag/commit IDs and content-validation state. Ref creation, deletion or movement during validation invalidates approval. Detecting unauthorized changes between separate runs requires trusted provenance and ref protection in the hosting platform. Never authorize release from an MR-controlled replacement repository. The removed `--release-catalog` option fails with a migration error; archive files are not an alternate authority.
+`--published-repo` is an explicit **local trust selection**, not evidence of a trusted remote or protected tags. The report binds the selected repository, frozen ref inventory digest, tag/commit IDs and content-validation state. Ref creation, deletion or movement during validation invalidates approval. Detecting unauthorized changes between separate runs requires trusted provenance and ref protection in the hosting platform. Never authorize release from an MR-controlled replacement repository.
 
 The consumer registry pins exact full versions, without ranges or `latest`:
 
@@ -214,16 +208,13 @@ changes still require the product's registered consumer context.
 
 The release result keeps all-major `consumers.registered` / `base` for the migration
 overview and separate `branch_registered` / `branch_base` for the affected major.
-`analyze-impact` uses the branch lists for notifications. Its risk may remain
-`unknown` with an explicitly empty branch list, including a permitted first release:
-`passed` concerns the declared registry, not discovery of runtime consumers.
+Use the branch lists for notifications. `passed` concerns the declared registry, not
+discovery of runtime consumers.
 `context_sufficient` records whether the product-context requirement was met.
 Canonical impact is computed only for exact referenced entity majors. When a product
 and its canonical dependency both change, the assessment retains its own
 `minimum_bump` and adds `canonical_entities`, `canonical_minimum_bump` and individual
 `canonical_changes`; the canonical level is not an automatic provider version bump.
-For dependency-only assessments, `change_type: canonical_dependency_changed` identifies
-the source of `minimum_bump`.
 
 `lineage.downstream` does not substitute for exact pins. Registry-only transitions
 do not bump or rewrite the provider; no-op and migration reports explicitly

@@ -7,13 +7,21 @@ All notable changes to this project are documented in this file.
 ### Added
 
 - Declared measurements support count, mass, ratio and duration in addition to currency.
+- `dpm init` creates the repository layout, a contract or a canonical model without overwriting files.
 - `dpm publish` records accepted versions as release tags from any CI job, without the server-side GitLab gate. Dry run by default. `dpm.yaml` declares the repository layout.
 - Avro checks support `boolean`, `float`, `bytes`, `decimal`, dates and times, `timestamp-micros`, `uuid`, enums, arrays, maps, `fixed` and nested records. DPM refuses pairs that the native Avro checker accepts but readers cannot decode safely, such as a changed decimal scale. See [the profile](docs/avro.md).
 
 ### Changed
 
+- **Breaking:** the CLI is now `init`, `check`, `release-check`, `publish` and `graph`. `check` replaces `validate`, `governance` and `validate-conformance`; `release-check` replaces `check-release`, `check-version`, `breaking-changes`, `suggest-version` and `analyze-impact`; `graph --format json` replaces `conformance-impact`. See [the migration table](README.md#migrating-from-03).
+- **Breaking:** `release-check` reads published versions from the remote. It refuses to decide without a started history or when a change moves the checked directories.
+- Templates ship inside the package and are used by `dpm init`.
 - Examples, templates and the demo use `decimal(18,2)` for money instead of `double`.
 - Company release requirements are read from `dpm-policy.yaml` in the contracts repository. The rule for `orders/orders` that was built into DPM is now only part of the demo. A change must satisfy the policy of both compared commits, so a merge request cannot relax its own check.
+
+### Removed
+
+- The controller of the original GitLab stand (`dev/gitlab-local/integration.py`), the obsolete `ci-check.py` and the `pydantic` dependency. The gate, the CI agent and the kit remain.
 
 ## [0.3.1] - 2026-12-02
 

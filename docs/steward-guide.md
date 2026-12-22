@@ -20,34 +20,21 @@ You now have an empty `data/warehouse`.
 
 ---
 
-## Step 2. Add a directory for the first manifest
+## Step 2. Add the first contract
 
-Manifests live as `manifests/<entity>/` — one entity per directory. For warehouse stock, that's
-`manifests/inventory/`.
+Clone the new repository and create the layout and the contract:
 
-Copy the template files from `data/dpm` (the `templates/` folder). For each file: open the
-template in `data/dpm`, click **Open raw**, copy the text; then in your repo click **New file**,
-paste it, and save under the right name (drop the `-template` suffix):
+```bash
+dpm init
+dpm init warehouse/inventory --team warehouse --email inventory@example.com
+dpm check
+```
 
-| From `data/dpm/templates/` | To your repo |
-|---|---|
-| `manifest-template.yaml` | `manifests/inventory/manifest.yaml` |
-| `schema-template.avsc` | `manifests/inventory/schema.avsc` |
-| `sla-template.yml` | `manifests/inventory/sla.yml` |
-| `semantics-template.yml` | `manifests/inventory/semantics.yml` |
-| `physical_layout-template.yml` | `manifests/inventory/physical_layout.yml` |
-| `runbook-template.md` | `manifests/inventory/runbook.md` |
+`dpm init` creates `dpm.yaml`, `dpm-policy.yaml`, `consumers.yml` and the contract files in `contracts/warehouse/inventory/v1/`. The [getting-started guide](getting-started.md#create-a-contract) explains each file and the order of the first commits.
 
-These six templates give you a complete example for a domain team. A physical layout is optional. Governance requires a runbook for products tagged `critical` or `tier-1`. Every file referenced by your manifest must exist. Fill the placeholders and owner/contact details in the files you use. Name a reviewer with the domain team. For DPM’s per-directory ownership convention, add a `CODEOWNERS` file beside the manifest containing `* @your-team` with the actual reviewer handle. The platform team configures required approvals in GitLab. For semantics
-time references, use a declared Avro `timestamp-millis` or `timestamp-micros` field such as `created_at`, or the explicit string `"none"`. If keeping the
-example `customer_email` field, set `metadata.pii: true`; otherwise remove the
-example and set PII according to the actual fields. The schema template uses the
-[supported Avro profile](avro.md).
-Run `dpm validate manifests/inventory/manifest.yaml` and
-`dpm governance manifests/inventory/manifest.yaml` on the filled bundle.
+Fill in the files with the domain team. Every file referenced by the manifest must exist. A physical layout is optional; a runbook is required for products tagged `critical` or `tier-1`. If the schema contains personal data, set `metadata.pii: true` and mark those fields. For DPM’s per-directory ownership convention, add a `CODEOWNERS` file beside the manifest containing `* @your-team` with the actual reviewer handle. The platform team configures required approvals in GitLab.
 
-For more entities, just create more folders next to it: `manifests/shipments/`,
-`manifests/suppliers/`, and so on.
+Run `dpm init warehouse/shipments …` for the next contract.
 
 ---
 
@@ -75,12 +62,13 @@ The platform team verifies protection for the target branch, publication checkpo
 | `pii_conflict` | `pii: false`, but a schema field is marked `"pii": true` | make them agree: either `pii: true`, or remove the field flag |
 | `Schema file not found` | the path to `schema.avsc` is wrong | check the file name/location |
 | `version … does not match SemVer` | version is not like `1.0.0` | fix `manifest_version` |
-| `Breaking changes require MAJOR version bump` | a breaking change (field removed/renamed/retyped) | create a separate supported major and follow the migration process in Step 8 |
+| `insufficient_bump` with `minimum_bump: major` | a breaking change (field removed/renamed/retyped) | create a separate supported major and follow the migration process in Step 8 |
 | `changelog …` | no changelog entry | add an entry to the manifest's `changelog` |
 | `conformance_missing_attribute` | a canonical entity you declared requires an attribute your schema lacks | add the field, or map it with `rename` (see Step 9) |
 | `conformance_type_mismatch` / `conformance_nullable_attribute` | the field exists but its type is incompatible or nullable for a mandatory attribute | fix the field type / make it non-nullable |
 | `conforms_to_unresolved_version` | the selected registry cannot resolve this entity major | verify the registry, entity name and major, then agree on a migration if needed |
-| `no manifests found under selected catalogue roots` | the selected directory contains no discoverable manifests | point `--base-path` at your catalogue root and check where the manifest was saved |
+| `no manifest.yaml found in this directory` | the selected directory contains no contracts | check `contracts` in `dpm.yaml` and where the manifest was saved |
+| `publication history is not initialized` | the repository has no published history yet | run `dpm publish --init --push` once from `main` |
 
 ---
 
@@ -151,5 +139,4 @@ sunset): `data/dpm` → `docs/canonical-model.md`.
 
 ## One-line summary
 
-Create `data/<domain>` → fill the `manifests/<entity>/` bundle and name its reviewers → run local
-checks → review through MRs under the project's protected release process. The protected publisher records accepted versions after merge.
+Create `data/<domain>` → run `dpm init`, fill the contract and name its reviewers → run `dpm check` → review through MRs under the project's protected release process. The protected publisher records accepted versions after merge.

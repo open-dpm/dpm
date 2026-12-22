@@ -29,4 +29,4 @@ The protected workflow was tested on the reference installation. For a first eva
 
 The reference installation used self-managed GitLab CE and Runner 18.2.2 on ARM64, with Git over HTTP and merges through the web interface. The local tests covered permissions, authenticated actor identity, the fresh merge check, atomic rollback, restart and retry. Live SSH, migration of archived releases and production rollout require separate validation. The protected merge and publication integration described here is available for GitLab. GitHub and Bitbucket would each need their own adapter.
 
-The DPM repository's own [developer pipeline](../.gitlab-ci.yml) runs project checks. Its advisory version job has no trusted published history in the default configuration and cannot provide a publication-backed version suggestion. For release decisions, configure the protected gate and trusted history described above.
+The DPM repository's own [developer pipeline](../.gitlab-ci.yml) only runs project checks. For release decisions, use `dpm release-check` with a [published history](release-policy.md#publish-accepted-versions) or the protected gate described above.

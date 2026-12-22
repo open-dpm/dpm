@@ -12,59 +12,79 @@ source .venv/bin/activate
 python -m pip install -e .
 ```
 
-## Validate a manifest
+## Check the examples
 
 ```bash
-dpm validate examples/orders/orders/manifest.yaml
-dpm validate --all --base-path examples
-dpm governance --all --base-path examples
+dpm check --contracts examples --models examples/canonical
 ```
 
-## Create new data product
+One pass covers structure, governance, SLA and conformance to the canonical models. To check one contract, name its directory: `dpm check examples/orders/orders --models examples/canonical`.
 
-Create `manifests/inventory/` (replace `inventory` with your entity) and copy these
-six files from `templates/` into it:
+## Create your own repository
 
-| Template | Product file |
+Run these commands in a clone of your own contracts repository with an `origin` remote and a `main` branch.
+
+```bash
+dpm init
+git add . && git commit -m "Add DPM layout" && git push origin main
+dpm publish --init --push
+```
+
+`dpm init` creates three files:
+
+| File | Purpose |
 | --- | --- |
-| `manifest-template.yaml` | `manifest.yaml` |
-| `schema-template.avsc` | `schema.avsc` |
-| `semantics-template.yml` | `semantics.yml` |
-| `sla-template.yml` | `sla.yml` |
-| `physical_layout-template.yml` | `physical_layout.yml` |
-| `runbook-template.md` | `runbook.md` |
+| `dpm.yaml` | Where contracts, models and consumer registrations live |
+| `dpm-policy.yaml` | Company requirements; empty at first |
+| `consumers.yml` | Which team reads which exact version; empty at first |
 
-The six templates provide a starting point. A physical layout is optional. A runbook is required for products tagged `critical` or `tier-1`. When leaving out an optional file, remove its reference from the manifest.
+`dpm publish --init --push` starts the publication history: it creates the `dpm-published` branch on the remote. Do this before adding contracts. A contract that is already on `main` at this moment is released only with its next version change.
 
-Replace the placeholders, set `manifest_version` and fill the owner/contact details. Agree on a reviewer. If your team uses DPM’s per-directory ownership convention, add a `CODEOWNERS` file next to the manifest with `* @your-team`, replacing the example handle. For required approvals, ask the platform team to configure the hosting platform’s approval rules.
-For time references, use a declared Avro `long` with `logicalType: timestamp-millis` or `timestamp-micros`, such as `created_at`, or the explicit string `"none"`.
-If you keep the example `customer_email` field, set `metadata.pii: true`; otherwise
-remove it and declare PII according to your actual fields. The starter uses the
-[supported Avro profile](avro.md).
-
-Run both checks against the filled product:
+## Create a contract
 
 ```bash
-dpm validate manifests/inventory/manifest.yaml
-dpm governance manifests/inventory/manifest.yaml
+git switch -c stock
+dpm init warehouse/stock --team warehouse --email stock@example.com
+dpm check
 ```
 
-These commands check the files in your working directory. For a protected GitLab project, the platform team configures the merge gate and the publisher. The merge request shows the compatibility and version decision. After an accepted merge, the publisher records the exact contract version in Git. See the [GitLab integration guide](ci-gitlab.md).
+The files appear in `contracts/warehouse/stock/v1/`:
+
+| File | Contents |
+| --- | --- |
+| `manifest.yaml` | Version, owner, links to the other files |
+| `schema.avsc` | Fields in the [supported Avro profile](avro.md) |
+| `semantics.yml` | Units, time basis and grain |
+| `sla.yml` | Freshness, availability, retention |
+| `physical_layout.yml` | Topics and tables; optional |
+| `runbook.md` | What to do when the data is late or wrong; required for products tagged `critical` or `tier-1` |
+
+Replace the example fields and descriptions with your own. When leaving out an optional file, remove its reference from the manifest. If a field contains personal data, mark it `"pii": true` in the schema and set `metadata.pii: true`.
+
+## Release it
+
+```bash
+git add . && git commit -m "Add stock contract"
+dpm release-check           # compares HEAD with origin/main
+```
+
+Open a merge request. After the merge, on an up-to-date `main`:
+
+```bash
+dpm publish                 # shows what would be released
+dpm publish --push          # records stock 1.0.0 as a release tag
+```
+
+Consumers can now register the exact version in `consumers.yml`. From here on, `release-check` names the consumers a change affects and the version it needs. An incompatible change goes into a separate `v2/` directory while `v1/` stays available. See the [release rules](release-policy.md).
+
+Let CI run `release-check` on merge requests and `publish --push` on `main`, and allow only that job to push `dpm-published` and `dpm/releases/*` tags. For a server-side guarantee, see the [GitLab integration guide](ci-gitlab.md).
 
 ## Conform to a canonical model (EDM)
 
-If a product publishes a shared business entity, declare it with
-`metadata.conforms_to` and check it against the canonical registry:
+When several products publish the same business entity, describe it once:
 
 ```bash
-dpm validate-conformance --all --base-path examples --registry-path examples/canonical
-dpm conformance-impact --base-path examples --registry-path examples/canonical --entity customer --version 1
+dpm init --model order --team architecture --email edm@example.com
 ```
 
-See [canonical-model.md](canonical-model.md) for the full workflow.
-
-These commands select the bundled `examples/` catalogue explicitly. In your own
-repository, select its catalogue with `--base-path`; the default is `.` with no
-automatic `examples/` fallback. Add `--ref HEAD` to validate a committed snapshot
-instead of local files. For two-commit reports and their binding rules, see
-[Check results](../README.md#check-results).
+Declare `metadata.conforms_to` in each product; `dpm check` then compares them with the model. See [canonical-model.md](canonical-model.md).
