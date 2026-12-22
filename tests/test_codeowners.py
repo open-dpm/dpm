@@ -7,7 +7,6 @@ from pathlib import Path
 from dpm.codeowners.codeowners import (
     collect_required_scopes,
     find_codeowners_for_file,
-    find_unsatisfied_scopes,
     load_codeowners_scope,
     parse_codeowners_file,
     scope_is_satisfied,
@@ -70,13 +69,3 @@ def test_scope_satisfied_by_group_member(repo_root: Path) -> None:
     assert scope is not None
     group_members = {"orders-platform": {"bob"}}
     assert scope_is_satisfied(scope, {"bob"}, group_members)
-
-
-def test_find_unsatisfied_scopes(repo_root: Path) -> None:
-    unsatisfied = find_unsatisfied_scopes(
-        ["examples/orders/orders/schema.avsc"],
-        repo_root,
-        approved_usernames=set(),
-        group_member_usernames={},
-    )
-    assert len(unsatisfied) == 1

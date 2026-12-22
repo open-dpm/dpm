@@ -3,10 +3,7 @@
 import re
 from pathlib import Path
 
-import yaml
-
 from dpm.lib.inputs import (
-    InputError,
     check_manifest_shape,
     schema_fields,
 )
@@ -47,25 +44,6 @@ SEMVER_PATTERN = re.compile(
     r"(-[a-zA-Z0-9]+(\.[a-zA-Z0-9]+)*)?"
     r"(\+[a-zA-Z0-9]+(\.[a-zA-Z0-9]+)*)?$"
 )
-
-
-def validate_yaml_syntax(file_path: Path) -> list[str]:
-    """Validate YAML syntax.
-
-    Args:
-        file_path: Path to the manifest YAML file.
-
-    Returns:
-        List of error strings.  Empty if the file is valid YAML.
-    """
-    errors: list[str] = []
-    try:
-        yaml.safe_load(LocalSource().text(file_path))
-    except yaml.YAMLError as e:
-        errors.append(f"YAML syntax error: {e}")
-    except (OSError, UnicodeError, InputError) as e:
-        errors.append(f"Error reading file: {e}")
-    return errors
 
 
 def validate_semantics_file(file_path: Path, loader: ManifestLoader | None = None, fields: dict | None = None) -> list[str]:

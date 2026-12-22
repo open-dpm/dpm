@@ -69,6 +69,7 @@ class ProductNode:
     name: str  # "namespace/name" display label
     namespace: str
     manifest: str
+    owner: dict[str, str] = dataclasses.field(default_factory=dict)  # team and email
 
     @property
     def key(self) -> str:
@@ -157,11 +158,14 @@ def build_graph(base_path: Path, registry_path: Path | None, loader: ManifestLoa
 
         name = metadata.get("name")
         namespace = metadata.get("namespace")
+        owner = metadata.get("owner")
+        owner = owner if isinstance(owner, dict) else {}
         product = ProductNode(
             name=f"{namespace if isinstance(namespace, str) else '?'}/"
             f"{name if isinstance(name, str) else '?'}",
             namespace=namespace if isinstance(namespace, str) else "?",
             manifest=str(manifest_path),
+            owner={key: str(owner[key]) for key in ("team", "email") if owner.get(key)},
         )
         products.append(product)
 

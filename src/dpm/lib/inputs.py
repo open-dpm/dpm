@@ -145,10 +145,6 @@ def parse_manifest(text: str, source: str | Path) -> dict[str, Any]:
     return manifest
 
 
-def read_manifest(path: str | Path) -> dict[str, Any]:
-    return parse_manifest(read_text(path), path)
-
-
 def schema_fields(schema: dict[str, Any], source: str | Path) -> list[dict[str, Any]]:
     """Check field containers before existing field-comparison code consumes them."""
     if schema.get("type") != "record":

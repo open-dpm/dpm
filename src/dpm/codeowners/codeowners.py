@@ -100,18 +100,3 @@ def scope_is_satisfied(
         if members and members & approved_usernames:
             return True
     return False
-
-
-def find_unsatisfied_scopes(
-    changed_files: list[str],
-    repo_root: Path,
-    approved_usernames: set[str],
-    group_member_usernames: dict[str, set[str]],
-) -> list[CodeownersScope]:
-    """Return scopes that still need an approval from one of their handles."""
-    scopes = collect_required_scopes(changed_files, repo_root)
-    unsatisfied: list[CodeownersScope] = []
-    for scope in scopes.values():
-        if not scope_is_satisfied(scope, approved_usernames, group_member_usernames):
-            unsatisfied.append(scope)
-    return unsatisfied

@@ -11,7 +11,7 @@ import pytest
 import yaml
 
 from dpm.graph import build_graph
-from dpm.lib.inputs import InputError, read_manifest, run_checked, schema_fields
+from dpm.lib.inputs import InputError, parse_manifest, read_text, run_checked, schema_fields
 from dpm.sources import GitSource
 from dpm.validators.validate_conformance import ConformanceValidator
 from dpm.validators.validate_governance import GovernanceValidator
@@ -38,7 +38,7 @@ def test_malformed_manifest_containers_are_not_empty_results(tmp_path, text):
     path = tmp_path / "manifest.yaml"
     path.write_text(text)
     with pytest.raises(InputError) as caught:
-        read_manifest(path)
+        parse_manifest(read_text(path), path)
     assert str(path) in caught.value.source
     assert caught.value.stage == "shape"
 
@@ -218,7 +218,7 @@ def test_invalid_utf8_is_an_input_error(tmp_path):
     path = tmp_path / "manifest.yaml"
     path.write_bytes(b"\xff")
     with pytest.raises(InputError, match="read"):
-        read_manifest(path)
+        parse_manifest(read_text(path), path)
 
 
 def test_literal_filename_and_directory_object(git_repo):

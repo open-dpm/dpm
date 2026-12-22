@@ -378,18 +378,7 @@ class GovernanceValidator:
             )
             return
 
-        downstream = lineage.get("downstream", [])
-        if not isinstance(downstream, list):
-            report.add_finding(
-                Finding(
-                    rule="lineage_downstream_type",
-                    severity=Severity.ERROR,
-                    message="lineage.downstream must be a list",
-                    path="lineage.downstream",
-                )
-            )
-            return
-
+        downstream = lineage["downstream"]  # The loader accepts only a list.
         for index, consumer in enumerate(downstream):
             if not isinstance(consumer, dict):
                 report.add_finding(

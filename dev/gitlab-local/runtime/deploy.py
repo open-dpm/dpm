@@ -283,7 +283,7 @@ def install(args, contents: dict[str, bytes], plan: dict) -> dict:
               "installed_manifest_sha256": sha(runtime / "installed-manifest.json")}
     write_owned(config_path, json.dumps(config, sort_keys=True, indent=2).encode())
     smoke = ("import sys,os,pathlib; sys.path.insert(0,sys.argv[1]); "
-             "import dpm, avro, yaml, pydantic, pydantic_core; "
+             "import dpm, avro, yaml; "
              "assert avro.__version__ == '1.12.2'; "
              "sys.path.insert(0,sys.argv[2]); import gate; "
              "c=gate.verify_installation(pathlib.Path(sys.argv[3])); "

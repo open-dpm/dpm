@@ -145,11 +145,6 @@ class ManifestLoader:
                 return
         raise InputError(self.source.label(path), "resolve_resource", "file is outside the selected catalogue roots")
 
-    def clear_cache(self) -> None:
-        """Clear the cache of loaded manifests."""
-        self._cache.clear()
-        self._avro_cache.clear()
-
 
 # ═══════════════════════════════════════════════════════════════════════════
 # Module-level functions (convenient API without instantiation)

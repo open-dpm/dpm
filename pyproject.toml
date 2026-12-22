@@ -21,7 +21,6 @@ classifiers = [
 ]
 dependencies = [
     "pyyaml>=6.0",
-    "pydantic>=2.0",
     "avro==1.12.2",
 ]
 

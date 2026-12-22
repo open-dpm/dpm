@@ -217,14 +217,6 @@ class GitSource(Source):
         path = self.require(path, "file")
         return self.identity, path, self._entries[path].oid
 
-    def changed_paths(self, other: GitSource) -> list[str]:
-        paths = self._entries.keys() | other._entries.keys()
-        return sorted(path.as_posix() for path in paths
-                      if self._entries.get(path) != other._entries.get(path)
-                      and any(entry is not None and entry.kind != "directory"
-                              for entry in [self._entries.get(path), other._entries.get(path)]))
-
-
 class LocalSource(Source):
     """Explicit working-copy input, with the same contract resource boundary."""
 

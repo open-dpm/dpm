@@ -18,7 +18,6 @@ from dpm.validators.validate_manifest import (
     validate_naming_conventions,
     validate_required_fields,
     validate_version_format,
-    validate_yaml_syntax,
 )
 
 # ═══════════════════════════════════════════════════════════════════════════
@@ -109,32 +108,6 @@ def valid_manifest_dir(tmp_path, valid_avro_schema):
         yaml.dump({"availability": {"target": "99.9%"}}, f)
 
     return tmp_path, manifest_path, manifest
-
-
-# ═══════════════════════════════════════════════════════════════════════════
-# YAML SYNTAX
-# ═══════════════════════════════════════════════════════════════════════════
-
-
-class TestValidateYamlSyntax:
-    """Tests for YAML syntax validation."""
-
-    def test_valid_yaml(self, valid_manifest_dir):
-        _, manifest_path, _ = valid_manifest_dir
-        errors = validate_yaml_syntax(manifest_path)
-        assert errors == []
-
-    def test_invalid_yaml_syntax(self, tmp_path):
-        file_path = tmp_path / "bad.yaml"
-        file_path.write_text("key:\n  - item1\n item2\n")
-        errors = validate_yaml_syntax(file_path)
-        assert len(errors) > 0
-        assert "YAML syntax error" in errors[0]
-
-    def test_missing_file(self):
-        errors = validate_yaml_syntax(Path("/nonexistent/file.yaml"))
-        assert len(errors) > 0
-        assert "Error reading file" in errors[0]
 
 
 # ═══════════════════════════════════════════════════════════════════════════
