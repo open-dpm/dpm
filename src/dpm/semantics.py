@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+from collections.abc import Callable
 from dataclasses import dataclass
 from decimal import Decimal
 from typing import Any
@@ -21,6 +22,14 @@ SECTIONS = {
     "ai_hints",
     "measurements",
 }
+# scale is the value of one stored unit in the base unit of its quantity.
+BASE_UNITS = {
+    "currency": "major currency unit",
+    "count": "item",
+    "mass": "kilogram",
+    "ratio": "whole (1 = 100%)",
+    "duration": "second",
+}
 DECIMAL = re.compile(r"(?:0|[1-9][0-9]*)(?:\.[0-9]+)?\Z")
 
 
@@ -32,17 +41,19 @@ def measurements(
     errors = []
     for name, declaration in value.items():
         declaration = require_mapping(declaration, f"{source}#{name}")
-        if set(declaration) != {"unit", "scale", "currency_field"}:
-            raise InputError(
-                source,
-                "semantics_shape",
-                f"measurement {name!r} needs exactly unit, scale and currency_field",
-            )
-        if declaration["unit"] != "currency":
+        unit = declaration.get("unit")
+        if not isinstance(unit, str) or unit not in BASE_UNITS:
             raise UnsupportedInput(
                 source,
                 "semantics_profile",
-                f"measurement unit {declaration['unit']!r} is outside the currency profile",
+                f"measurement unit {unit!r} is not one of {sorted(BASE_UNITS)}",
+            )
+        required = {"unit", "scale"} | ({"currency_field"} if unit == "currency" else set())
+        if set(declaration) != required:
+            raise InputError(
+                source,
+                "semantics_shape",
+                f"measurement {name!r} in {unit} needs exactly {', '.join(sorted(required))}",
             )
         scale = declaration["scale"]
         if (
@@ -56,21 +67,23 @@ def measurements(
                 "semantics_shape",
                 "scale must be a quoted positive decimal, without an exponent",
             )
+        normalised = format(Decimal(scale), "f")
+        normalised = normalised.rstrip("0").rstrip(".") if "." in normalised else normalised
+        result[name] = {"unit": unit, "scale": normalised}
+        if fields is not None:
+            if name not in fields:
+                errors.append(f"measurement references missing schema field {name!r}")
+            elif not is_numeric(fields[name]):
+                errors.append(f"measurement {name!r} must refer to a number or a decimal")
+        if unit != "currency":
+            continue
         currency = declaration["currency_field"]
         if not isinstance(currency, str) or not currency:
             raise InputError(
                 source, "semantics_shape", "currency_field must be a nonempty field name"
             )
-        normalised = format(Decimal(scale), "f")
-        normalised = normalised.rstrip("0").rstrip(".") if "." in normalised else normalised
-        result[name] = {"unit": "currency", "scale": normalised, "currency_field": currency}
+        result[name]["currency_field"] = currency
         if fields is not None:
-            if name not in fields:
-                errors.append(f"measurement references missing schema field {name!r}")
-            elif not is_numeric(fields[name]):
-                errors.append(
-                    f"measurement {name!r} must refer to a number or a decimal"
-                )
             if currency not in fields:
                 errors.append(f"currency_field references missing schema field {currency!r}")
             elif _base(fields[currency]) != "string" or is_nullable(fields[currency]):
@@ -160,16 +173,18 @@ def semantic_key(field: str, manifest: dict, canonical_fields: dict[str, set[str
     return identities[0] if identities else f"field:{field}"
 
 
+def _rekey(units: dict[str, dict[str, str]], key: Callable[[str], str]) -> dict[str, dict[str, str]]:
+    """Express measured fields and their currency references by stable identity."""
+    return {
+        key(field): {name: key(item) if name == "currency_field" else item for name, item in value.items()}
+        for field, value in units.items()
+    }
+
+
 def _normalise(
     doc: Semantics, manifest: dict, canonical_fields: dict[str, set[str]]
 ) -> dict[str, dict[str, str]]:
-    return {
-        semantic_key(field, manifest, canonical_fields): {
-            **value,
-            "currency_field": semantic_key(value["currency_field"], manifest, canonical_fields),
-        }
-        for field, value in doc.measurements.items()
-    }
+    return _rekey(doc.measurements, lambda field: semantic_key(field, manifest, canonical_fields))
 
 
 def compare(
@@ -198,13 +213,7 @@ def compare(
         key = semantic_key(field, old_manifest, old_registry)
         return bridges.get(key, key)
 
-    def old_units(units: dict[str, dict[str, str]]) -> dict[str, dict[str, str]]:
-        return {
-            old_key(field): {**value, "currency_field": old_key(value["currency_field"])}
-            for field, value in units.items()
-        }
-
-    before = old_units(old.measurements)
+    before = _rekey(old.measurements, old_key)
     after = _normalise(new, new_manifest, canonical_fields)
     old_field_keys = {old_key(field) for field in old_fields}
     new_field_keys = {semantic_key(field, new_manifest, canonical_fields) for field in new_fields}
@@ -288,7 +297,7 @@ def compare(
                 declared, declaration_errors = measurements(
                     confirmation.get("previous_measurements", {}), old_fields, new.source
                 )
-                declared = old_units(declared)
+                declared = _rekey(declared, old_key)
                 interpretation = confirmation.get("previous_interpretation", {})
                 targets = {"grain": new.grain, "time_basis": new.time_basis}
                 current_time = new.time_basis
