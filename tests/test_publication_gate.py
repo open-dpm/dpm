@@ -95,9 +95,9 @@ def test_only_the_configured_quarantine_layout_is_accepted(tmp_path, monkeypatch
     native.mkdir()
     gitaly.mkdir(parents=True)
     monkeypatch.chdir(repo)
-    config = {"project_id": 3, "project_path": "kruma/new", "repository": str(repo),
+    config = {"project_id": 3, "project_path": "data/new", "repository": str(repo),
               "storage_root": str(storage), "quarantine_layout": configured}
-    env = {"GL_REPOSITORY": "project-3", "GL_PROJECT_PATH": "kruma/new",
+    env = {"GL_REPOSITORY": "project-3", "GL_PROJECT_PATH": "data/new",
            "GIT_OBJECT_DIRECTORY": str(native if incoming == "native" else gitaly),
            "GIT_ALTERNATE_OBJECT_DIRECTORIES": str(permanent)}
     if configured == incoming:

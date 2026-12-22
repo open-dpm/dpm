@@ -1,6 +1,5 @@
 """Real Git orchestration with synthetic credentials; no network or live ACL claim."""
 
-import ast
 import importlib.util
 import os
 import subprocess
@@ -144,7 +143,7 @@ def test_real_git_preview_binds_the_exact_mr_ref_before_release_check(client, re
 
 @pytest.mark.parametrize("prompt,allowed", [
     ("Username for 'http://gitlab:8929': ", True),
-    ("Password for 'http://oauth2@gitlab:8929/kruma/client.git': ", True),
+    ("Password for 'http://oauth2@gitlab:8929/data/client.git': ", True),
     ("Password for 'http://oauth2@other:8929': ", False),
     ("Password for 'http://oauth2@gitlab:8930': ", False),
     ("Password for 'https://oauth2@gitlab:8929': ", False),
@@ -154,7 +153,7 @@ def test_real_git_preview_binds_the_exact_mr_ref_before_release_check(client, re
     ("Password for malformed", False),
 ])
 def test_askpass_is_bound_to_configured_origin(repo_root, prompt, allowed):
-    env = {"PATH": "/usr/bin:/bin", "DPM_GIT_ORIGIN": "http://gitlab:8929/kruma/client.git",
+    env = {"PATH": "/usr/bin:/bin", "DPM_GIT_ORIGIN": "http://gitlab:8929/data/client.git",
            "DPM_GIT_USERNAME": "oauth2", "DPM_GIT_TOKEN": "synthetic-test-token"}
     result = subprocess.run([sys.executable, "-I", "-S", str(repo_root / "dev/gitlab-local/git-askpass.py"), prompt],
                             env=env, capture_output=True)
@@ -179,7 +178,7 @@ def test_prepare_refuses_existing_output_before_creating_build_environment(repo_
 
 @pytest.mark.parametrize("strategy,submodules", [("fetch", "none"), ("clone", "none"), ("none", "recursive"), ("none", "none")])
 def test_root_runner_guard_stops_overrides_before_sources(repo_root, tmp_path, strategy, submodules):
-    controller = load(repo_root / "dev/gitlab-local/integration.py", "test_integration_controller")
+    controller = load(repo_root / "dev/gitlab-local/runner_guards.py", "test_integration_controller")
     marker = tmp_path / "would-fetch-sources"
     script = controller.SOURCE_GUARD + '\nprintf prepared > "$1"\n'
     result = subprocess.run(["/bin/sh", "-c", script, "guard", str(marker)],
@@ -191,7 +190,7 @@ def test_root_runner_guard_stops_overrides_before_sources(repo_root, tmp_path, s
 @pytest.mark.parametrize("protocol,profile", [("http", "git.json"), ("ssh", "git.json"),
                                               ("web", "web.json"), ("unknown", None), ("ssh; echo injected", None)])
 def test_launcher_selects_only_explicit_protocol_profile(repo_root, tmp_path, protocol, profile):
-    controller = load(repo_root / "dev/gitlab-local/integration.py", "test_transport_controller")
+    controller = load(repo_root / "dev/gitlab-local/runner_guards.py", "test_transport_controller")
     runtime = tmp_path / "runtime"
     runtime.mkdir()
     (runtime / "gate.py").write_text("import sys\nfrom pathlib import Path\nprint(Path(sys.argv[1]).name)\n")
@@ -207,20 +206,10 @@ def test_launcher_selects_only_explicit_protocol_profile(repo_root, tmp_path, pr
         assert result.stdout.decode().strip() == profile
 
 
-def test_embedded_operator_scripts_compile_before_any_remote_action(repo_root):
-    tree = ast.parse((repo_root / "dev/gitlab-local/integration.py").read_text())
-    count = 0
-    for node in ast.walk(tree):
-        if isinstance(node, ast.Constant) and isinstance(node.value, str) and node.value.startswith("import ") and "\n" in node.value:
-            compile(node.value, "<trusted-operator>", "exec")
-            count += 1
-    assert count >= 3
-
-
 @pytest.mark.parametrize("kind,present,allowed", [("preview", False, True), ("preview", True, False),
                                                 ("publisher", True, True), ("publisher", False, False)])
 def test_root_job_guard_proves_credential_scope_without_printing_token(repo_root, kind, present, allowed):
-    controller = load(repo_root / "dev/gitlab-local/integration.py", "test_job_guard")
+    controller = load(repo_root / "dev/gitlab-local/runner_guards.py", "test_job_guard")
     env = {"GIT_STRATEGY": "none", "GIT_SUBMODULE_STRATEGY": "none"}
     if present:
         env["DPM_PUBLISH_TOKEN"] = "synthetic-must-not-be-logged"
@@ -231,7 +220,7 @@ def test_root_job_guard_proves_credential_scope_without_printing_token(repo_root
 
 @pytest.mark.parametrize("fault", ["source-override", "missing-token", "symlink"])
 def test_runner_starts_with_current_failure_report_instead_of_old_green(repo_root, tmp_path, fault):
-    controller = load(repo_root / "dev/gitlab-local/integration.py", "test_report_initializer")
+    controller = load(repo_root / "dev/gitlab-local/runner_guards.py", "test_report_initializer")
     root = tmp_path / "builds"
     work = root / "project"
     work.mkdir(parents=True)

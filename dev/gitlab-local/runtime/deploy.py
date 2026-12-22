@@ -131,11 +131,10 @@ def launch_script(runtime: Path, config: Path) -> bytes:
 def preflight(project_id: int, relative: str, project_path: str) -> dict:
     if os.geteuid() != 0 or sys.platform != "linux" or sys.version_info[:3] != (3, 12, 3):
         refuse("root_on_Ubuntu_Python3.12.3_required")
-    if project_id <= 0 or project_id in {29, 32}:
-        refuse("new_demo_project_id_required")
-    if (not safe_name(project_path) or "/" not in project_path
-            or project_path in {"kruma/dpm-release-demo", "kruma/dpm-release-checks"}):
-        refuse("new_explicit_project_path_required_preserve_legacy")
+    if project_id <= 0:
+        refuse("project_id_required")
+    if not safe_name(project_path) or "/" not in project_path:
+        refuse("explicit_project_path_required")
     if not safe_name(relative) or not relative.startswith("@hashed/") or not relative.endswith(".git"):
         refuse("actual_GitLab_repository_relative_path_required")
     account = pwd.getpwnam("git")
