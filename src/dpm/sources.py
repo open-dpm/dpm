@@ -55,7 +55,11 @@ class Source(ABC):
     def read_bytes(self, path: str | Path) -> bytes: ...
 
     @abstractmethod
-    def find_manifests(self, root: str | Path) -> list[Path]: ...
+    def files(self, root: str | Path) -> list[Path]:
+        """All files below a directory; links are refused because they could hide some."""
+
+    def find_manifests(self, root: str | Path) -> list[Path]:
+        return [path for path in self.files(root) if path.name == "manifest.yaml"]
 
     @abstractmethod
     def cache_key(self, path: str | Path) -> tuple: ...
@@ -203,15 +207,15 @@ class GitSource(Source):
             return _decode(_git(self.repo_path, "rev-parse", f"{self.commit}^{{tree}}"), self.identity).strip()
         return self._entries[root].oid
 
-    def find_manifests(self, root: str | Path) -> list[Path]:
+    def files(self, root: str | Path) -> list[Path]:
         root = self.require(root, "directory")
-        paths = [p for p in self._entries if p.name == "manifest.yaml" and p.is_relative_to(root)]
         # A linked directory could hide contracts. Reject it rather than silently
         # treating an uninspectable subtree as an empty catalogue.
         for path, entry in self._entries.items():
             if path.is_relative_to(root) and entry.kind in ("symlink", "submodule"):
                 raise InputError(self.label(path), "discover", f"unsupported {entry.kind} under catalogue root")
-        return sorted(self.require(path, "file") for path in paths)
+        return sorted(path for path, entry in self._entries.items()
+                      if path.is_relative_to(root) and (entry.kind == "file" or path.name == "manifest.yaml" and self.require(path, "file")))
 
     def cache_key(self, path: str | Path) -> tuple:
         path = self.require(path, "file")
@@ -269,7 +273,7 @@ class LocalSource(Source):
         except (OSError, ValueError) as error:
             raise InputError(path, "read", str(error)) from error
 
-    def find_manifests(self, root: str | Path) -> list[Path]:
+    def files(self, root: str | Path) -> list[Path]:
         root = self.require(root, "directory")
         result: list[Path] = []
 
@@ -286,7 +290,7 @@ class LocalSource(Source):
                     raise InputError(child, "discover", "symlinks under catalogue root are unsupported")
                 if kind == "directory":
                     walk(child)
-                elif child.name == "manifest.yaml":
+                elif kind == "file" or child.name == "manifest.yaml":
                     result.append(self.require(child, "file"))
 
         walk(root)

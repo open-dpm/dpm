@@ -1,4 +1,5 @@
-# Who reads which exact published version. Example of an entry:
+# Critical consumers and the exact published version each one reads.
+# The list may stay empty. Example of an entry:
 #   - id: reporting
 #     product: sales/orders
 #     version: 1.0.0

@@ -223,14 +223,14 @@ consumers:
 
 Each stable consumer ID pins one product. A version transition preserves the ID and product; deleting a previous registration is not a supported migration. Every pin resolves through published history, never a proposed candidate. Reports contain both commit revisions, registry digests, resolved bundle digests and old/new pins. Historical source commit/path and contents are fixed by the descriptor; the working path may move independently.
 
-Full checks need an explicitly selected published repository and consumer registrations in both snapshots. A selected complete repository with no reserved release tags is known empty history; omitting the repository is unknown history. A missing consumer file is unknown, not empty. Establish explicit `consumers: []` before the first release. Confirmations describe published predecessor field names and types, even when v2 renames them; an unresolvable old/new measurement correspondence is rejected.
+Full checks need an explicitly selected published repository and consumer registrations in both snapshots. A selected complete repository with no reserved release tags is known empty history; omitting the repository is unknown history. A missing consumer file is unknown, not empty. Create the file with `consumers: []` before the first release. Confirmations describe published predecessor field names and types, even when v2 renames them; an unresolvable old/new measurement correspondence is rejected.
 
-Missing registration means unknown dependencies. An explicit empty registry means
-no **registered** consumers, while actual runtime consumers remain unknown. A
-first product release may proceed with known consumer registries in both snapshots
-and no pins for that product; no fictitious consumer is required. All other release
-checks still apply. Missing history and loss of existing pins remain errors. Later
-changes still require the product's registered consumer context.
+Register the consumers whose work must not break, not every reader. If a product
+has no registered consumers, its versions can still be released and the report warns
+with `no_registered_consumers`. Other readers may exist, so the version rules stay
+the same: an incompatible change needs a separate major. Registered consumers keep
+their exact version until each of them migrates. The registry file must exist in both
+compared commits; a missing file, missing history or a lost pin remains an error.
 
 The release result keeps all-major `consumers.registered` / `base` for the migration
 overview and separate `branch_registered` / `branch_base` for the affected major.

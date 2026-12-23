@@ -69,6 +69,9 @@ The platform team verifies protection for the target branch, publication checkpo
 | `conforms_to_unresolved_version` | the selected registry cannot resolve this entity major | verify the registry, entity name and major, then agree on a migration if needed |
 | `no manifest.yaml found in this directory` | the selected directory contains no contracts | check `contracts` in `dpm.yaml` and where the manifest was saved |
 | `table_cannot_follow` | the Iceberg table cannot take this schema change | for a new major, name a separate table in `physical_layout.yml`; see [Iceberg tables](release-policy.md#iceberg-tables) |
+| `runbook_section` / `runbook_unfinished` | the runbook lacks a section, a section is empty, or a `TODO` remains | describe where the data runs, incidents and recovery; an error only for `critical` and `tier-1` products |
+| `layout_column` / `layout_transform` | `physical_layout.yml` names a missing column or a transform that does not fit its type | correct the column or the transform |
+| `invalid_skill` | an agent skill breaks the format or names a missing field or file | correct the skill; see [Skills and context](skills.md) |
 | `publication history is not initialized` | the repository has no published history yet | run `dpm publish --init --push` once from `main` |
 
 ---

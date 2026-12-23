@@ -134,6 +134,38 @@ def test_from_init_to_consumer_migration(client):
     assert report["transition_allowed"] and report["consumer_migrations"][0]["id"] == "planning"
 
 
+def test_agent_instructions_are_released_with_the_contract(client):
+    work, dpm, propose, merge, git = client
+    dpm("publish", "--init", "--push")
+    dpm("init", "warehouse/stock", "--team", "warehouse", "--email", "stock@example.com")
+    folder = work / "contracts/warehouse/stock/v1"
+    skill = folder / "skills/count-stock/SKILL.md"
+    skill.parent.mkdir(parents=True)
+    skill.write_text("---\nname: count-stock\ndescription: Count stock items.\nmetadata:\n  dpm-fields: id\n---\nCount `id`.\n")
+    edit(folder / "manifest.yaml", lambda data: data.update(skills=[{"file": "skills/count-stock/SKILL.md"}]))
+    propose("stock 1.0.0")
+    merge()
+    dpm("publish", "--push")
+
+    # Any file of the skill is part of the release; no consumer has to be registered.
+    (skill.parent / "references").mkdir()
+    (skill.parent / "references/rules.md").write_text("Skip damaged items.\n")
+    propose("new counting rule, same version")
+    report = dpm("release-check", code=1)["contracts"][0]
+    assert (report["minimum_bump"], report["suggested_version"]) == ("patch", "1.0.1")
+    bump(folder, "1.0.1")
+    propose("new counting rule")
+    report = dpm("release-check")["contracts"][0]
+    assert "no_registered_consumers" in [item["code"] for item in report["findings"]]
+    merge()
+    assert dpm("publish", "--push")["releases"][0]["version"] == "1.0.1"
+
+    skill.write_text(skill.read_text().replace("dpm-fields: id", "dpm-fields: id quantity"))
+    bump(folder, "1.0.2")
+    propose("skill uses a missing field")
+    assert "field 'quantity' is not in the schema" in str(dpm("release-check", code=1))
+
+
 def test_odcs_schema_follows_the_same_release_rules(client):
     work, dpm, propose, merge, git = client
     dpm("publish", "--init", "--push")

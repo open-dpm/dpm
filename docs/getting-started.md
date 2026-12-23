@@ -36,7 +36,7 @@ dpm publish --init --push
 | --- | --- |
 | `dpm.yaml` | Where contracts, models and consumer registrations live |
 | `dpm-policy.yaml` | Company requirements; empty at first |
-| `consumers.yml` | Which team reads which exact version; empty at first |
+| `consumers.yml` | Critical consumers and the exact version each one reads; may stay empty |
 
 `dpm publish --init --push` starts the publication history: it creates the `dpm-published` branch on the remote. Do this before adding contracts. A contract that is already on `main` at this moment is released only with its next version change.
 
@@ -57,9 +57,11 @@ The files appear in `contracts/warehouse/stock/v1/`:
 | `semantics.yml` | Units, time basis and grain |
 | `sla.yml` | Freshness, availability, retention |
 | `physical_layout.yml` | Topics and tables; optional |
-| `runbook.md` | What to do when the data is late or wrong; required for products tagged `critical` or `tier-1` |
+| `runbook.md` | What to do when the data is late or wrong; required for products tagged `critical` or `tier-1`, with no `TODO` left |
 
 Replace the example fields and descriptions with your own. When leaving out an optional file, remove its reference from the manifest. If a field contains personal data, mark it `"pii": true` in the schema and set `metadata.pii: true`.
+
+If an AI agent helps to edit contracts, run `dpm init --agent-skill`. To give agents instructions for using the data, see [Skills and context for AI agents](skills.md).
 
 ## Release it
 
@@ -75,7 +77,7 @@ dpm publish                 # shows what would be released
 dpm publish --push          # records stock 1.0.0 as a release tag
 ```
 
-Consumers can now register the exact version in `consumers.yml`. From here on, `release-check` names the consumers a change affects and the version it needs. An incompatible change goes into a separate `v2/` directory while `v1/` stays available. See the [release rules](release-policy.md).
+Critical consumers can now register the exact version in `consumers.yml`. Registration is optional: without it, versions are released with a warning. From here on, `release-check` names the consumers a change affects and the version it needs. An incompatible change goes into a separate `v2/` directory while `v1/` stays available. See the [release rules](release-policy.md).
 
 Let CI run `release-check` on merge requests and `publish --push` on `main`, and allow only that job to push `dpm-published` and `dpm/releases/*` tags. For a server-side guarantee, see the [GitLab integration guide](ci-gitlab.md).
 

@@ -851,19 +851,27 @@ def test_empty_first_release_preserves_governance_and_corporate_checks(
     assert ("canonical_unit_mismatch" if violation == "unit" else "owner_required") in codes(result)
 
 
-def test_empty_registry_does_not_exempt_an_existing_product(release_history):
+@pytest.mark.parametrize("change", ["description", "removed_field"])
+def test_product_without_registered_consumers_can_be_released(release_history, change):
+    """The registry lists critical readers; the version rules still protect the others."""
     history = release_history
     dump(history[0] / "demo/consumers.yml", {"version": "1.0", "consumers": []})
     base = history[3]("explicitly empty registry for existing product")
     history = history[0], history[1], base, history[3]
     folder = candidate(history)
-    data = load(folder / "manifest.yaml")
-    data["metadata"]["description"] += " Clarified."
-    dump(folder / "manifest.yaml", data)
+    if change == "description":
+        data = load(folder / "manifest.yaml")
+        data["metadata"]["description"] += " Clarified."
+        dump(folder / "manifest.yaml", data)
+    else:
+        schema = json.loads((folder / "schema.avsc").read_text())
+        schema["fields"] = [field for field in schema["fields"] if field["name"] != "customer_id"]
+        (folder / "schema.avsc").write_text(json.dumps(schema))
     history[3]()
     exit_code, result = cli_result(history)
-    assert exit_code == 1 and "consumers_unknown" in codes(result)
-    assert not result["release_allowed"]
+    assert "no_registered_consumers" in codes(result) and "consumers_unknown" not in codes(result)
+    assert result["release_allowed"] == (change == "description"), result
+    assert exit_code == (0 if change == "description" else 1)
 
 
 def test_new_major_can_precede_its_first_consumer_migration(release_history, repo_root):

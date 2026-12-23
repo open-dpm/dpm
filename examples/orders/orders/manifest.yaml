@@ -46,6 +46,9 @@ semantics:
 sla:
   file: "./sla.yml"
 
+skills:
+  - file: "./skills/daily-revenue/SKILL.md"
+
 lineage:
   upstream:
     - system: "Shop backend"

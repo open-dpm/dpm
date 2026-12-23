@@ -8,6 +8,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from dpm import skills
 from dpm.lib.inputs import InputError, parse_json_value, parse_yaml
 from dpm.schema import schema_format
 from dpm.sources import GitSource, Source
@@ -100,6 +101,9 @@ class Contract:
             elif role == "semantics" or (role in ("sla", "physical_layout") and resource_path.suffix in (".yml", ".yaml")):
                 parse_yaml(text, source.label(resource_path))
             resources[role] = Resource(resource_path, text)
+        for skill in skills.paths(source, path, manifest):
+            for item in skills.files(source, skill):
+                resources[f"skill:{item.relative_to(source.path(path).parent).as_posix()}"] = Resource(item, source.text(item))
         schema = manifest.get("schema", {})
         if "schema" not in resources and "fields" not in schema:
             raise InputError(source.label(path), "shape", "comparison needs schema.file or schema.fields")
@@ -121,6 +125,12 @@ class Contract:
             except ValueError as error:
                 raise InputError(self.source.label(self.path), "identity", "canonical major exceeds the supported numeric range") from error
         return result
+
+
+def resource_roles(*contracts: Contract | None) -> list[str]:
+    """Fixed roles first, then the files of any skill in either version."""
+    extra = {role for contract in contracts if contract for role in contract.resources} - set(RESOURCE_ROLES)
+    return [*RESOURCE_ROLES, *sorted(extra)]
 
 
 class Catalog:
@@ -210,7 +220,7 @@ class ChangeSet:
         for key in sorted(self.base.contracts.keys() | self.head.contracts.keys()):
             old, new = self.base.contracts.get(key), self.head.contracts.get(key)
             changed = []
-            for role in RESOURCE_ROLES:
+            for role in resource_roles(old, new):
                 before = old.resources.get(role) if old else None
                 after = new.resources.get(role) if new else None
                 if before != after:

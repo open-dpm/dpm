@@ -11,7 +11,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from dpm import avro
-from dpm.lib.inputs import InputError, UnsupportedInput, parse_yaml, require_mapping
+from dpm.lib.inputs import InputError, UnsupportedInput, require_mapping
 
 MAX_PRECISION = 38
 PRIMITIVES = {"boolean": "boolean", "int": "int", "long": "long", "float": "float", "double": "double",
@@ -25,13 +25,18 @@ class Table:
     format_version: int
 
 
-def table(text: str, source: str) -> Table | None:
+def table(layout: dict[str, Any], source: str) -> Table | None:
     """The declared Iceberg table, or None when the layout names no table."""
-    declared = parse_yaml(text, source).get("iceberg")
+    declared = layout.get("iceberg")
     if declared is None:
         return None
     declared = require_mapping(declared, f"{source}#iceberg")
     version, name = declared.get("format_version", 2), declared.get("table")
+    catalog = declared.get("catalog")
+    if name is None and isinstance(catalog, dict):
+        name = catalog.get("table")  # The place used by the 0.3 template.
+    if name is None:
+        return None
     namespace = declared.get("namespace", [])
     parts = [namespace] if isinstance(namespace, str) else namespace
     if not isinstance(name, str) or not name or not isinstance(parts, list) or any(not isinstance(part, str) for part in parts):
@@ -41,7 +46,7 @@ def table(text: str, source: str) -> Table | None:
     return Table(".".join([*parts, name]), version)
 
 
-def _type(native: Any) -> str:
+def leaf_type(native: Any) -> str:
     """Iceberg type of a leaf value, following the Avro mapping of the specification."""
     declared, logical = avro.value_type(native), avro.logical_type(native)
     if logical == "decimal":
@@ -76,7 +81,7 @@ def _value(old: Any, new: Any, path: str, version: int) -> list[str]:
             return problems + _fields(first["fields"], second["fields"], f"{path}.", version)
         key, mark = ("items", "[]") if before == "array" else ("values", "{}")
         return problems + _value(first[key], second[key], path + mark, version)
-    source, target = _type(old), _type(new)
+    source, target = leaf_type(old), leaf_type(new)
     if source == target or (source, target) in PROMOTIONS and not nested & {before, after}:
         return problems
     if avro.logical_type(old) == avro.logical_type(new) == "decimal":

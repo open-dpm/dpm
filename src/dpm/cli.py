@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import argparse
 
-from dpm import check, export, graph, init, publish, release_check
+from dpm import check, context, export, graph, init, publish, release_check
 from dpm.lib.inputs import run_checked
 
 COMMANDS = {
@@ -13,6 +13,7 @@ COMMANDS = {
     "release-check": (release_check, "Decide whether a change can be released and who is affected"),
     "publish": (publish, "Record accepted versions as immutable release tags"),
     "export": (export, "Write a contract in another standard"),
+    "context": (context, "Describe one contract for an AI agent or a new reader"),
     "graph": (graph, "Show which products follow which canonical models"),
 }
 

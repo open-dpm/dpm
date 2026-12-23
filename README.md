@@ -142,6 +142,7 @@ examples/orders/orders/
 ├── schema.avsc            # Avro schema
 ├── semantics.yml          # Business meaning, AI/RAG hints
 ├── sla.yml                # Freshness, availability, retention
+├── skills/                # Instructions for AI agents that use the data
 └── CODEOWNERS             # Review ownership
 ```
 
@@ -156,6 +157,7 @@ examples/orders/orders/
 | `dpm release-check` | Decide whether a change can be released: version, compatibility, meaning, SLA, consumers |
 | `dpm publish` | Record accepted versions as release tags (dry run without `--push`) |
 | `dpm export odcs` | Write a contract as an Open Data Contract Standard document |
+| `dpm context` | Describe one contract for an AI agent or a new reader, in one file |
 | `dpm graph` | Render products and canonical models as Mermaid or JSON |
 
 DPM reads the directory layout from [`dpm.yaml`](docs/release-policy.md#publish-accepted-versions) and company requirements from [`dpm-policy.yaml`](docs/release-policy.md#declared-measurement-meaning).
@@ -201,6 +203,10 @@ dpm check
 
 Existing files are never overwritten. Continue with the [getting-started guide](docs/getting-started.md).
 
+## AI agents
+
+A contract can carry [Agent Skills](https://agentskills.io): instructions that belong to an exact version of the data. DPM checks that the fields and files they use still exist. `dpm context` puts the schema, meaning, limitations and runbook into one file for any model, including one inside a closed network. See [Skills and context for AI agents](docs/skills.md).
+
 ## DPM and ODCS
 
 The [Open Data Contract Standard (ODCS)](https://github.com/bitol-io/open-data-contract-standard) describes a contract in one YAML format. DPM checks how contracts change and who is affected. The two work together: DPM [exports ODCS 3.2.0 and accepts ODCS schemas](docs/odcs.md).
@@ -213,6 +219,7 @@ The [Open Data Contract Standard (ODCS)](https://github.com/bitol-io/open-data-c
 | Service level | `slaProperties` | Refusal of a weakened promise inside a major version |
 | Versions | `version` | The required version, computed from the published history |
 | Consumers | — | Registered consumers pinned to exact versions |
+| Operations | Support channels | Runbook, physical layout and agent skills, checked against the schema |
 | Storage | `servers`, `physicalName`, partitioning | Whether an Iceberg table can follow the change |
 
 ODCS also covers things DPM does not: data quality rules, prices, roles and connection details. This table compares the format itself with the DPM tool; other ODCS tools have checks of their own.

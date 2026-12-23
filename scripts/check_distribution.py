@@ -155,13 +155,15 @@ def check_installed_cli(cli: Path, source: Path, outside: Path, work: Path, env:
         passed.append(name)
 
     help_text = run([str(cli), "--help"], outside, env)
-    require("help", all(name in help_text for name in ("init", "check", "release-check", "publish", "export", "graph")))
+    require("help", all(name in help_text for name in ("init", "check", "release-check", "publish", "export", "context", "graph")))
     examples = ["--contracts", "examples", "--models", "examples/canonical"]
     require("examples", dpm("check", *examples)["status"] == "passed")
     require("graph", bool(dpm("graph", *examples, "--format", "json")["products"]))
     exported = outside / "orders.odcs.yaml"
     run([str(cli), "export", "odcs", "examples/orders/orders", "--output", str(exported)], outside, env)
     require("odcs_export", "apiVersion: v3.2.0" in exported.read_text())
+    context = run([str(cli), "context", "examples/orders/orders"], outside, env)
+    require("context", "skills/daily-revenue/SKILL.md" in context and "Never add `total_amount`" in context)
     manifest = outside / "examples/orders/orders/manifest.yaml"
     original = manifest.read_text()
     manifest.write_text(original.rstrip() + "\nquality_rules: null\n")
@@ -200,7 +202,8 @@ def check_installed_cli(cli: Path, source: Path, outside: Path, work: Path, env:
 
     commit("layout and models")
     merge()
-    dpm("init", "warehouse/stock", "--team", "warehouse", "--email", "stock@example.com", *at)
+    dpm("init", "warehouse/stock", "--team", "warehouse", "--email", "stock@example.com", "--agent-skill", *at)
+    require("agent_skill", (repo / ".agents/skills/dpm-contracts/SKILL.md").is_file())
     require("packaged_templates", dpm("check", *at)["status"] == "passed")
     shutil.rmtree(repo / "deep")
     v1, v2 = repo / "deep/definitions/orders/v1", repo / "deep/definitions/orders/v2"

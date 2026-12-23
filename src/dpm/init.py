@@ -15,6 +15,7 @@ from dpm.settings import SETTINGS_PATH
 from dpm.sources import LocalSource
 
 CANONICAL_NAMESPACE = "canonical"
+AGENT_SKILL = Path(".agents/skills/dpm-contracts")
 
 
 def _write(kind: str, directory: Path, values: dict[str, str], skipped: Collection[str] = ()) -> list[Path]:
@@ -38,7 +39,7 @@ def _write(kind: str, directory: Path, values: dict[str, str], skipped: Collecti
 
 
 def init(repo: str | Path, *, product: str | None = None, model: str | None = None,
-         team: str | None = None, email: str | None = None) -> list[Path]:
+         team: str | None = None, email: str | None = None, agent_skill: bool = False) -> list[Path]:
     repo = Path(repo)
     requested = []
     if product is not None:
@@ -65,6 +66,8 @@ def init(repo: str | Path, *, product: str | None = None, model: str | None = No
     # A repository can keep its registry elsewhere, as its own dpm.yaml says.
     skipped = {"consumers.yml"} if declared.consumers != "consumers.yml" else set()
     written = _write("layout", repo, {}, skipped)
+    if agent_skill:
+        written += _write("agent", repo / AGENT_SKILL, {})
     for kind, namespace, name, directory in targets:
         written += _write(kind, directory, {
             "namespace": namespace, "entity": name, "EntityName": name.title().replace("_", ""),
@@ -78,11 +81,14 @@ def add_arguments(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--model", metavar="NAME", help="New canonical model, for example order")
     parser.add_argument("--team", help="Owner team of the new files")
     parser.add_argument("--email", help="Owner email of the new files")
+    parser.add_argument("--agent-skill", action="store_true",
+                        help=f"Add instructions for AI agents that edit contracts to {AGENT_SKILL}")
     parser.add_argument("--repo-path", default=".", help="Contracts repository (default: current directory)")
 
 
 def run(args: argparse.Namespace) -> None:
-    written = init(args.repo_path, product=args.product, model=args.model, team=args.team, email=args.email)
+    written = init(args.repo_path, product=args.product, model=args.model, team=args.team, email=args.email,
+                   agent_skill=args.agent_skill)
     for path in written:
         print(f"created {path}")
     if not written:

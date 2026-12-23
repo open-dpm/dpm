@@ -9,6 +9,10 @@ All notable changes to this project are documented in this file.
 - Declared measurements support count, mass, ratio and duration in addition to currency.
 - `dpm export odcs` writes a contract as ODCS 3.2.0. A contract can also use an ODCS file as its schema with `schema.format: odcs`. See [Working with ODCS](docs/odcs.md).
 - `dpm release-check` refuses a schema change that the Iceberg table named in `physical_layout.yml` cannot follow, such as a non-null default in format version 2. See [Iceberg tables](docs/release-policy.md#iceberg-tables).
+- A contract can include [Agent Skills](docs/skills.md) in the `skills` list. Their files belong to the release, and `dpm check` refuses a skill that names a missing field or file.
+- `dpm context` writes one contract as a single Markdown or JSON file for an AI agent or a new reader.
+- `dpm check` compares the columns in `physical_layout.yml` with the schema and checks that a runbook covers where the data runs, incidents and recovery.
+- `dpm init --agent-skill` adds instructions for AI agents that edit contracts.
 - `dpm init` creates the repository layout, a contract or a canonical model without overwriting files.
 - `dpm publish` records accepted versions as release tags from any CI job, without the server-side GitLab gate. Dry run by default. `dpm.yaml` declares the repository layout.
 - Avro checks support `boolean`, `float`, `bytes`, `decimal`, dates and times, `timestamp-micros`, `uuid`, enums, arrays, maps, `fixed` and nested records. DPM refuses pairs that the native Avro checker accepts but readers cannot decode safely, such as a changed decimal scale. See [the profile](docs/avro.md).
@@ -17,6 +21,8 @@ All notable changes to this project are documented in this file.
 
 - **Breaking:** the CLI is now `init`, `check`, `release-check`, `publish` and `graph`. `check` replaces `validate`, `governance` and `validate-conformance`; `release-check` replaces `check-release`, `check-version`, `breaking-changes`, `suggest-version` and `analyze-impact`; `graph --format json` replaces `conformance-impact`. See [the migration table](README.md#migrating-from-03).
 - **Breaking:** `release-check` reads published versions from the remote. It refuses to decide without a started history or when a change moves the checked directories.
+- **Breaking:** for products tagged `critical` or `tier-1`, an empty or missing runbook section and a remaining `TODO` are now errors. For other products they are warnings. A physical layout that names an unknown column or an invalid partition transform is refused.
+- A product without registered consumers can be released: `release-check` warns with `no_registered_consumers` instead of refusing every version after the first. The registry file itself is still required.
 - Templates ship inside the package and are used by `dpm init`.
 - Examples, templates and the demo use `decimal(18,2)` for money instead of `double`.
 - Company release requirements are read from `dpm-policy.yaml` in the contracts repository. The rule for `orders/orders` that was built into DPM is now only part of the demo. A change must satisfy the policy of both compared commits, so a merge request cannot relax its own check.

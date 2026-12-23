@@ -3,11 +3,16 @@
 import json
 
 import pytest
+import yaml
 
 from dpm import avro, iceberg
 from dpm.lib.inputs import InputError
 
 TABLE = iceberg.Table("shop.orders", 2)
+
+
+def table(text):
+    return iceberg.table(yaml.safe_load(text), "x")
 
 
 def money(precision, scale=2):
@@ -74,12 +79,13 @@ def test_a_separate_table_is_not_altered():
 
 
 def test_declared_table():
-    assert iceberg.table("iceberg: {namespace: [lake, shop], table: orders, format_version: 3}", "x") == iceberg.Table("lake.shop.orders", 3)
-    assert iceberg.table("iceberg: {namespace: shop, table: orders}", "x") == TABLE
-    assert iceberg.table("partitioning: {}", "x") is None
-    for text in ("iceberg: {}", "iceberg: {table: a, namespace: 1}", "iceberg: {table: a, format_version: 4}", "iceberg: []"):
+    assert table("iceberg: {namespace: [lake, shop], table: orders, format_version: 3}") == iceberg.Table("lake.shop.orders", 3)
+    assert table("iceberg: {namespace: shop, table: orders}") == TABLE
+    assert table("partitioning: {}") is None and table("iceberg: {format_version: 2}") is None
+    assert table("iceberg: {catalog: {table: orders}, namespace: [shop]}") == TABLE  # 0.3 template
+    for text in ("iceberg: {table: a, namespace: 1}", "iceberg: {table: a, format_version: 4}", "iceberg: []"):
         with pytest.raises(InputError):
-            iceberg.table(text, "x")
+            table(text)
 
 
 def test_precision_beyond_the_table_format():

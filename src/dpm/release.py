@@ -10,16 +10,16 @@ import yaml
 from dpm import avro, iceberg, policy, schema, semantics, sla, versioning
 from dpm.check import input_issue, inspect, issue, status
 from dpm.comparison import (
-    RESOURCE_ROLES,
     BranchId,
     ChangeSet,
     Contract,
     ContractDelta,
     Version,
     declarations,
+    resource_roles,
 )
 from dpm.dependencies import ConsumerRegistry, ReleaseId, contract_digest
-from dpm.lib.inputs import InputError, UnsupportedInput
+from dpm.lib.inputs import InputError, UnsupportedInput, parse_yaml
 from dpm.manifest_loader import ManifestLoader
 from dpm.release_history import ReleaseHistory, release_descriptor
 
@@ -46,7 +46,8 @@ def _table(contract: Contract) -> iceberg.Table | None:
     resource = contract.resources.get("physical_layout")
     if resource is None or resource.path.suffix not in (".yml", ".yaml"):
         return None
-    return iceberg.table(resource.text, contract.source.label(resource.path))
+    label = contract.source.label(resource.path)
+    return iceberg.table(parse_yaml(resource.text, label), label)
 
 
 def _meaning(contract: Contract, document: avro.AvroDocument) -> semantics.Semantics:
@@ -220,7 +221,7 @@ class ReleaseDecision:
                         "source": old.source.label(old.path), "bundle_digest": contract_digest(old)[0]})
                 continue
             changes = []
-            for role in RESOURCE_ROLES:
+            for role in resource_roles(old, new):
                 before = old.resources.get(role) if old else None
                 after = new.resources.get(role) if new else None
                 previous = (before.path.relative_to(old.path.parent), before.text) if before and old else None
@@ -315,7 +316,8 @@ class ReleaseDecision:
 
     def _static(self, contract: Contract, *, release_policy: bool) -> list[dict[str, str]]:
         loader = ManifestLoader(contract.path.parent, contract.source, (contract.path.parent,))
-        issues = [item for item in inspect(contract.path, loader, self.comparison.head.registry_root, self.head_loader)
+        issues = [item for item in inspect(contract.path, loader, self.comparison.head.registry_root, self.head_loader,
+                                                operational=release_policy)
                   if item["severity"] == "error"]
         if release_policy:
             try:
@@ -345,7 +347,7 @@ class ReleaseDecision:
             else "unknown",
             "branch_registered": branch_registered,
             "branch_base": branch_previous,
-            "context_sufficient": bool(registered),
+            "context_sufficient": self.old_consumers.known and self.new_consumers.known,
             "unregistered_consumers": "unknown",
             "risk": "normal" if branch_registered or branch_previous else "unknown",
         }
@@ -561,23 +563,20 @@ class ReleaseDecision:
             result["suggested_version"] = None
         if "consumers" in result:
             consumers = result["consumers"]
-            known_empty_first_release = (
-                result.get("lifecycle") == "first_release"
-                and self.old_consumers.known
-                and self.new_consumers.known
-                and not consumers["registered"]
-                and not consumers["base"]
-            )
-            consumers["context_sufficient"] |= known_empty_first_release
             if not consumers["context_sufficient"]:
                 issues.append(
                     issue(
                         "consumers",
                         "consumers_unknown",
-                        "no registered consumers for this product; actual runtime consumers remain unknown",
+                        "the consumer registry is missing in one of the compared commits",
                         "cannot_validate",
                     )
                 )
+            elif not consumers["registered"]:
+                # The registry lists critical readers only, so an empty list is no obstacle.
+                issues.append({**issue("consumers", "no_registered_consumers",
+                                       "no consumer is registered for this product; other readers are not known to DPM",
+                                       "passed"), "severity": "warning"})
         if (
             "consumers" in result
             and result["minimum_bump"] == "major"

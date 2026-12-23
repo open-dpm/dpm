@@ -42,6 +42,10 @@ physical_layout:
 runbook:
   file: "./runbook.md"
 
+# Instructions for AI agents that use this data (docs/skills.md):
+# skills:
+#   - file: "./skills/daily-revenue/SKILL.md"
+
 lineage:
   upstream:
     - system: "TODO: source system"

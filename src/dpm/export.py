@@ -9,7 +9,7 @@ from typing import Any
 
 import yaml
 
-from dpm import odcs, schema, selection, semantics
+from dpm import avro, odcs, schema, selection, semantics
 from dpm.comparison import Contract
 from dpm.lib.inputs import InputError, parse_yaml
 from dpm.sources import Source
@@ -25,7 +25,7 @@ def _duration(text: str) -> dict[str, Any]:
     return next({"value": int(value), "unit": unit} for value, unit in zip(match.groups(), UNITS, strict=True) if value)
 
 
-def _promises(contract: Contract, name: str) -> list[dict[str, Any]]:
+def promises(contract: Contract, name: str) -> list[dict[str, Any]]:
     resource = contract.resources.get("sla")
     if resource is None or resource.path.suffix not in (".yml", ".yaml"):
         return []
@@ -51,28 +51,37 @@ def _describe(target: dict[str, Any], values: dict[str, Any]) -> None:
         target.setdefault("customProperties", []).extend(properties)
 
 
-def document(contract: Contract) -> dict[str, Any]:
-    label = contract.source.label(contract.path)
-    manifest, metadata = contract.manifest, contract.manifest["metadata"]
+def native_schema(contract: Contract) -> avro.AvroDocument:
     resource = contract.resources.get("schema")
     if resource is None:
-        raise InputError(label, "odcs_export", "export needs schema.file")
-    native = schema.load(resource.text, manifest["schema"], contract.source.label(resource.path))
+        raise InputError(contract.source.label(contract.path), "export", "export needs schema.file")
+    return schema.load(resource.text, contract.manifest["schema"], contract.source.label(resource.path))
+
+
+def meaning(contract: Contract, native: avro.AvroDocument) -> tuple[semantics.Semantics | None, dict[str, Any]]:
+    """Checked declarations and the raw file; a broken reference is never exported."""
+    resource = contract.resources.get("semantics")
+    if resource is None:
+        return None, {}
+    source = contract.source.label(resource.path)
+    parsed = semantics.parse(resource.text, {field["name"]: field["type"] for field in native.fields}, source)
+    if parsed.errors:
+        raise InputError(source, "export", "; ".join(parsed.errors))
+    return parsed, parse_yaml(resource.text, source)
+
+
+def document(contract: Contract) -> dict[str, Any]:
+    manifest, metadata = contract.manifest, contract.manifest["metadata"]
+    native = native_schema(contract)
     name = metadata["name"]
     table = odcs.schema_object(native, name)
-    raw: dict[str, Any] = {}
-    if "semantics" in contract.resources:
-        described = contract.resources["semantics"]
-        source = contract.source.label(described.path)
-        meaning = semantics.parse(described.text, {field["name"]: field["type"] for field in native.fields}, source)
-        if meaning.errors:
-            raise InputError(source, "odcs_export", "; ".join(meaning.errors))
-        raw = parse_yaml(described.text, source)
-        if meaning.grain:
-            table["dataGranularityDescription"] = meaning.grain
-        _describe(table, {"timeBasis": meaning.time_basis, "businessTerms": raw.get("business_terms")})
+    parsed, raw = meaning(contract, native)
+    if parsed:
+        if parsed.grain:
+            table["dataGranularityDescription"] = parsed.grain
+        _describe(table, {"timeBasis": parsed.time_basis, "businessTerms": raw.get("business_terms")})
         for item in table["properties"]:
-            unit = meaning.measurements.get(item["name"])
+            unit = parsed.measurements.get(item["name"])
             if unit:
                 _describe(item, {"unit": unit["unit"], "scale": unit["scale"], "currencyField": unit.get("currency_field")})
     result: dict[str, Any] = {
@@ -94,9 +103,9 @@ def document(contract: Contract) -> dict[str, Any]:
         result["context"] = {**({"instructions": "\n".join(map(str, notes))} if notes else {}),
                              **({"verifiedStatements": questions} if questions else {})}
     result["schema"] = [table]
-    promises = _promises(contract, name)
-    if promises:
-        result["slaProperties"] = promises
+    level = promises(contract, name)
+    if level:
+        result["slaProperties"] = level
     owner = metadata.get("owner") or {}
     if owner.get("team"):
         result["team"] = {"name": owner["team"]}
@@ -108,7 +117,7 @@ def document(contract: Contract) -> dict[str, Any]:
     return result
 
 
-def _contract(source: Source, value: str) -> Contract:
+def select(source: Source, value: str) -> Contract:
     path = source.path(value)
     if source.kind(path) == "directory":
         found = source.find_manifests(path)
@@ -127,7 +136,7 @@ def add_arguments(parser: argparse.ArgumentParser) -> None:
 
 
 def run(args: argparse.Namespace) -> None:
-    contract = _contract(selection.open_source(args), args.contract)
+    contract = select(selection.open_source(args), args.contract)
     text = yaml.safe_dump(document(contract), sort_keys=False, allow_unicode=True, width=100)
     if not args.output:
         print(text, end="")

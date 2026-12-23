@@ -110,6 +110,13 @@ def check_manifest_shape(manifest: dict[str, Any], source: str | Path) -> dict[s
         value = manifest.get(section, {})
         if "file" in value and (not isinstance(value["file"], str) or not value["file"]):
             raise InputError(f"{source}#{section}.file", "shape", "expected a nonempty path string")
+    if "skills" in manifest:
+        if not isinstance(manifest["skills"], list):
+            raise InputError(f"{source}#skills", "shape", "skills must be a list")
+        for i, entry in enumerate(manifest["skills"]):
+            entry = require_mapping(entry, f"{source}#skills[{i}]")
+            if set(entry) != {"file"} or not isinstance(entry["file"], str) or not entry["file"]:
+                raise InputError(f"{source}#skills[{i}]", "shape", "each skill needs exactly one key: file")
     schema = manifest.get("schema", {})
     if "fields" in schema:
         if not isinstance(schema["fields"], list):
