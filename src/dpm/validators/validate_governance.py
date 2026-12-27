@@ -18,6 +18,11 @@ def is_canonical_entity(manifest: dict[str, Any]) -> bool:
     return manifest.get("kind") == CANONICAL_ENTITY_KIND
 
 
+def _blank(value: Any) -> bool:
+    """An empty value names nobody and describes nothing, exactly like a missing one."""
+    return value is None or value == {} or (isinstance(value, str) and not value.strip())
+
+
 class GovernanceValidator:
     """Validates manifests against governance requirements."""
 
@@ -129,7 +134,7 @@ class GovernanceValidator:
         metadata = manifest.get("metadata", {})
 
         for field_name in self.REQUIRED_METADATA_FIELDS:
-            if field_name not in metadata:
+            if _blank(metadata.get(field_name)):
                 report.add_finding(
                     Finding(
                         rule="metadata_required",
@@ -171,7 +176,7 @@ class GovernanceValidator:
         owner = manifest.get("metadata", {}).get("owner", {})
 
         for field_name in self.REQUIRED_OWNER_FIELDS:
-            if field_name not in owner:
+            if _blank(owner.get(field_name)):
                 report.add_finding(
                     Finding(
                         rule="owner_required",

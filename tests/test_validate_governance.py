@@ -155,6 +155,8 @@ def test_removed_manifest_field_is_an_error(validator, tmp_path, kind, value):
     ("metadata_tags", Severity.WARNING, "tags", [_set("metadata.tags", ...)]),
     ("metadata_tags", Severity.WARNING, "tags", [_set("metadata.tags", [])]),
     *[("owner_required", Severity.ERROR, name, [_set(f"metadata.owner.{name}", ...)]) for name in ("team", "email")],
+    *[("owner_required", Severity.ERROR, "team", [_set("metadata.owner.team", value)]) for value in ("", "  ")],
+    ("metadata_required", Severity.ERROR, "description", [_set("metadata.description", " ")]),
     ("owner_mattermost", Severity.WARNING, "Mattermost", []),
     ("owner_oncall", Severity.WARNING, "on_call", [CRITICAL, RUNBOOK]),
     ("pii_flag", Severity.ERROR, "PII status", [_set("metadata.pii", ...)]),
