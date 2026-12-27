@@ -209,6 +209,12 @@ def bounded_process(command: list[str], *, raw: bytes, env: dict, cwd: Path,
             os.killpg(process.pid, signal.SIGKILL)
         except ProcessLookupError:
             pass
+        except PermissionError:
+            # macOS reports EPERM for the group of an exiting process. The gate
+            # itself runs on Linux, where this would be a real refusal.
+            if sys.platform == "linux":
+                raise
+            process.kill()
         process.wait()
         for stream in [process.stdin, process.stdout, process.stderr]:
             if stream and not stream.closed:

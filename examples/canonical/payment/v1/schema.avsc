@@ -16,7 +16,12 @@
     },
     {
       "name": "amount",
-      "type": "double",
+      "type": {
+        "type": "bytes",
+        "logicalType": "decimal",
+        "precision": 18,
+        "scale": 2
+      },
       "doc": "Payment amount in the payment currency (mandatory)"
     },
     {

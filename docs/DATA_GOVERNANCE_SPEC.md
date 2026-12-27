@@ -1,5 +1,7 @@
 # Data Governance Specification
 
+[Русская версия](ru/DATA_GOVERNANCE_SPEC.md)
+
 This guide describes the checks DPM can run on a data contract and the decisions its owner and reviewers make. For a first pilot, see [who does what when a contract changes](roles.md).
 
 ## Scope and intent
@@ -22,13 +24,14 @@ Agree on who reviews each product with the owning team. DPM examples record the 
 
 ## The governed manifest
 
-Each product has a working directory. The starter templates include the following artifacts. A physical layout is optional. A runbook is required for products tagged `critical` or `tier-1`. All resource paths declared in the manifest must resolve.
+Each product has a working directory. The template creates the files below except `CODEOWNERS` and `skills/`. A physical layout is optional. A runbook is required for products tagged `critical` or `tier-1`. All resource paths declared in the manifest must resolve.
 
 - `manifest.yaml` — index: `kind` (`data_product`, default, or `canonical_entity`),
   `spec_version`, `manifest_version`, `status`, `metadata`, references to the files below,
   `lineage`, `changelog`.
-- `schema.avsc` — Avro schema (the source of truth for fields).
+- `schema.avsc` — Avro schema (the source of truth for fields). An [ODCS file](odcs.md) can be used instead.
 - `semantics.yml`, `sla.yml`, `physical_layout.yml`, `runbook.md`.
+- `skills/` — [instructions for AI agents](skills.md).
 - `CODEOWNERS` — reviewers for the directory.
 
 ## Rules enforced in CI
@@ -43,8 +46,8 @@ Validators emit findings at one of three severities: **error** (blocks merge),
 - `data_category` is one of `transactional_data | master_data | reference_data | analytical_data`.
 
 ### Ownership
-- `metadata.name`, `namespace`, `description`, `owner` are present (`metadata_required`).
-- `owner.team` and `owner.email` are present (`owner_required`).
+- `metadata.name`, `namespace`, `description`, `owner` are filled in (`metadata_required`).
+- `owner.team` and `owner.email` are filled in (`owner_required`).
 - Tags exist for discoverability (`metadata_tags`, warning).
 
 ### Privacy (PII)
@@ -63,6 +66,13 @@ Validators emit findings at one of three severities: **error** (blocks merge),
 - `lineage` declares upstream and downstream; `lineage.downstream` is a list.
 - `changelog` has at least one entry and its latest version matches `manifest_version`.
 
+### Operational files
+- The runbook covers where the data runs, incidents and recovery, and contains no `TODO`
+  (`runbook_section`, `runbook_unfinished`): an error for critical products, a warning for others.
+- Columns in `physical_layout.yml` exist in the schema and partition transforms fit their types
+  (`layout_column`, `layout_transform`, `layout_sort`, `layout_table`).
+- Skills follow the format and name existing fields and files (`invalid_skill`).
+
 ### Critical products
 Products tagged `critical` or `tier-1` additionally require an `on_call` link, a
 `runbook.md` and at least one declared downstream consumer.
@@ -70,7 +80,7 @@ Products tagged `critical` or `tier-1` additionally require an `on_call` link, a
 ### Canonical model conformance (EDM)
 A product may opt in to the Enterprise Data Model by declaring the canonical entities it
 represents (`metadata.conforms_to: [{entity: "name@MAJOR", rename: {...}}]`). For each one,
-`dpm validate-conformance` resolves the entity from the canonical registry and requires the
+`dpm check` resolves the entity from the canonical registry and requires the
 product schema to carry every **mandatory** canonical attribute (the entity's non-nullable
 fields), under its physical name, with a compatible, non-nullable type
 (`conformance_missing_attribute`, `conformance_type_mismatch`, `conformance_nullable_attribute`).
@@ -85,8 +95,7 @@ entity model (DMBOK Enterprise Data Model). Full workflow: [canonical-model.md](
 - **MINOR** — addition of a nullable field with a supported default that remains readable in both Avro directions.
 - **PATCH** — documentation/metadata only.
 
-`dpm breaking-changes` compares Avro schemas across a git diff and `dpm suggest-version`
-/ `check_version_bump` verify that the version bump matches the detected change. The protected release check refuses a breaking change inside an existing major.
+`dpm release-check` compares two commits, reports the required version and refuses a breaking change inside an existing major.
 
 ### A breaking change is a lifecycle, not an in-place edit
 

@@ -12,7 +12,7 @@ from avro.schema import parse
 
 def produce(path, schema, amount_field, *, factor=1, channel=False):
     with DataFileWriter(path.open("wb"), DatumWriter(), parse(json.dumps(schema))) as writer:
-        for number, amount, status in [(1, 125.50, "paid"), (2, 74.50, "shipped")]:
+        for number, amount, status in [(1, Decimal("125.50"), "paid"), (2, Decimal("74.50"), "shipped")]:
             record = {
                 "order_id": f"O-{number}", "customer_id": f"C-{number}", "currency": "RUB",
                 "placed_at": datetime(2026, 11, 1, 12, number, tzinfo=UTC),
@@ -35,13 +35,13 @@ def reporting(rows, amount_field):
     totals = {}
     for row in rows:
         currency = row["currency"]
-        totals[currency] = totals.get(currency, Decimal(0)) + Decimal(str(row[amount_field]))
+        totals[currency] = totals.get(currency, Decimal(0)) + row[amount_field]
     return {"orders": len(rows), "revenue": {key: f"{value:.2f}" for key, value in totals.items()}}
 
 
 def customer_service(rows, amount_field):
     return [{"order": row["order_id"], "status": row["status"], "currency": row["currency"],
-             "amount": f"{Decimal(str(row[amount_field])):.2f}"} for row in rows]
+             "amount": f"{row[amount_field]:.2f}"} for row in rows]
 
 
 def observe(consumer, path, schema, amount_field):

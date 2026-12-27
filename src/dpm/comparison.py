@@ -8,7 +8,9 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from dpm import skills
 from dpm.lib.inputs import InputError, parse_json_value, parse_yaml
+from dpm.schema import schema_format
 from dpm.sources import GitSource, Source
 
 NAME_RE = re.compile(r"[a-z][a-z0-9]*(?:_[a-z0-9]+)*\Z")
@@ -94,10 +96,14 @@ class Contract:
             resource_path = source.resource(path, reference)
             text = source.text(resource_path)
             if role == "schema":
-                parse_json_value(text, source.label(resource_path))
+                chosen = schema_format(manifest.get("schema", {}), source.label(path))
+                (parse_yaml if chosen == "odcs" else parse_json_value)(text, source.label(resource_path))
             elif role == "semantics" or (role in ("sla", "physical_layout") and resource_path.suffix in (".yml", ".yaml")):
                 parse_yaml(text, source.label(resource_path))
             resources[role] = Resource(resource_path, text)
+        for skill in skills.paths(source, path, manifest):
+            for item in skills.files(source, skill):
+                resources[f"skill:{item.relative_to(source.path(path).parent).as_posix()}"] = Resource(item, source.text(item))
         schema = manifest.get("schema", {})
         if "schema" not in resources and "fields" not in schema:
             raise InputError(source.label(path), "shape", "comparison needs schema.file or schema.fields")
@@ -119,6 +125,12 @@ class Contract:
             except ValueError as error:
                 raise InputError(self.source.label(self.path), "identity", "canonical major exceeds the supported numeric range") from error
         return result
+
+
+def resource_roles(*contracts: Contract | None) -> list[str]:
+    """Fixed roles first, then the files of any skill in either version."""
+    extra = {role for contract in contracts if contract for role in contract.resources} - set(RESOURCE_ROLES)
+    return [*RESOURCE_ROLES, *sorted(extra)]
 
 
 class Catalog:
@@ -201,13 +213,14 @@ class ChangeSet:
         self.head = Catalog(self.head_source, base_path, registry_path, allow_missing_roots=True)
         if not self.base.root_present and not self.head.root_present:
             raise InputError(base_path, "discover", "catalogue root is absent from both commits")
-        if registry_path is not None and not self.base.registry_present and not self.head.registry_present:
-            raise InputError(registry_path, "discover", "registry root is absent from both commits")
+        missing = registry_path is not None and not self.base.registry_present and not self.head.registry_present
+        if missing and any(contract.entity_refs for catalog in (self.base, self.head) for contract in catalog.contracts.values()):
+            raise InputError(str(registry_path), "discover", "registry root is absent from both commits")
         self.entries: list[ContractDelta] = []
         for key in sorted(self.base.contracts.keys() | self.head.contracts.keys()):
             old, new = self.base.contracts.get(key), self.head.contracts.get(key)
             changed = []
-            for role in RESOURCE_ROLES:
+            for role in resource_roles(old, new):
                 before = old.resources.get(role) if old else None
                 after = new.resources.get(role) if new else None
                 if before != after:
@@ -226,50 +239,36 @@ class ChangeSet:
             "registry_path": self.base.registry_root.as_posix() if self.base.registry_root is not None else None,
         }
 
-    def affected_conformers(self) -> list[dict[str, Any]]:
-        changed_entities = set()
-        for entry in self.changed:
-            if entry.branch.kind == "canonical_entity":
-                contract = entry.new or entry.old
-                assert contract is not None
-                changed_entities.add((contract.manifest["metadata"]["name"], entry.branch.major))
-        result = []
-        for entry in self.entries:
-            if entry.branch.kind == "canonical_entity":
-                continue
-            refs = set()
-            for contract in [entry.old, entry.new]:
-                if contract:
-                    refs |= contract.entity_refs
-            affected = refs & changed_entities
-            if affected:
-                result.append({"manifest": entry.branch.product, "major": entry.branch.major,
-                               "entities": [f"{name}@{major}" for name, major in sorted(affected)]})
-        return result
 
-    def match_changes(self, report: dict[str, Any]) -> dict[BranchId, list[dict[str, Any]]]:
-        binding = report.get("comparison")
-        if binding is None:
-            raise InputError("breaking changes report", "snapshot_binding", "unbound report requires explicit standalone-local mode; regenerate a Git report")
-        if binding != self.binding:
-            raise InputError("breaking changes report", "snapshot_binding", "report comparison does not match the selected commits/roots")
-        matched: dict[BranchId, list[dict[str, Any]]] = {}
-        keys = {entry.branch for entry in self.changed}
-        for change in report["changes"]:
-            name = change["manifest"]
-            identity = change.get("branch_id")
-            if not isinstance(identity, dict) or set(identity) != {"product", "major", "kind"}:
-                raise InputError(name, "identity", "bound changes need a structured branch_id")
-            if not isinstance(identity["product"], str) or type(identity["major"]) is not int or identity["kind"] not in ("data_product", "canonical_entity"):
-                raise InputError(name, "identity", "malformed branch_id")
-            key = BranchId(identity["product"], identity["major"], identity["kind"])
-            if (name != key.product or change.get("major", key.major) != key.major
-                    or change.get("kind", key.kind) != key.kind):
-                raise InputError(name, "identity", "change fields disagree with branch_id")
-            candidates = [key] if key in keys else []
-            if len(candidates) != 1:
-                raise InputError(name, "identity", "upstream change target is missing or ambiguous; use namespace/name, major and kind")
-            matched.setdefault(candidates[0], []).append(change)
-        if set(matched) != keys:
-            raise InputError("breaking changes report", "snapshot_binding", "report change coverage does not match the selected changed branches")
-        return matched
+def declarations(manifest: dict, source: str) -> list[dict[str, Any]]:
+    """A present empty mapping/list rename is never converted by truthiness."""
+    metadata = manifest.get("metadata", {})
+    refs = metadata.get("conforms_to", [])
+    if not isinstance(refs, list):
+        raise InputError(source, "conformance_shape", "conforms_to must be a list")
+    result = []
+    seen = set()
+    for entry in refs:
+        if (
+            not isinstance(entry, dict)
+            or not isinstance(entry.get("entity"), str)
+            or not ENTITY_REF_RE.fullmatch(entry["entity"])
+        ):
+            raise InputError(
+                source, "conformance_shape", "each declaration needs an exact entity@major"
+            )
+        if entry["entity"] in seen:
+            raise InputError(source, "conformance_shape", "duplicate canonical declaration")
+        seen.add(entry["entity"])
+        rename = entry.get("rename", {})
+        if not isinstance(rename, dict) or any(
+            not isinstance(k, str) or not isinstance(v, str) or not k or not v
+            for k, v in rename.items()
+        ):
+            raise InputError(
+                source,
+                "conformance_shape",
+                "rename must be an object of nonempty field-name strings",
+            )
+        result.append({"entity": entry["entity"], "rename": rename})
+    return result

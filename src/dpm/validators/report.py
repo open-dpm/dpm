@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 """Shared validation report primitives.
 
 These types are reused by the governance validator and the conformance
@@ -73,27 +72,3 @@ class ValidationReport:
     def info_count(self) -> int:
         """Count of info findings."""
         return sum(1 for f in self.findings if f.severity == Severity.INFO)
-
-
-def print_report(report: ValidationReport) -> None:
-    """Print a validation report to stdout."""
-    status = report.status.upper() if report.status in ("cannot_validate", "unsupported") else ("OK" if report.passed else "FAILED")
-    print(f"\n{'=' * 60}")
-    print(f"Manifest: {report.manifest_path}")
-    print(f"Status: {status}")
-    print(
-        f"Errors: {report.error_count} | "
-        f"Warnings: {report.warning_count} | Info: {report.info_count}"
-    )
-    print(f"{'=' * 60}")
-
-    if report.findings:
-        for finding in report.findings:
-            icon = {"error": "[X]", "warning": "[!]", "info": "[i]"}[finding.severity.value]
-            print(f"  {icon} [{finding.rule}] {finding.message}")
-            if finding.path:
-                print(f"      Path: {finding.path}")
-            if finding.suggestion:
-                print(f"      Suggestion: {finding.suggestion}")
-    else:
-        print("  No issues found")

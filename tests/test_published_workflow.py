@@ -56,9 +56,8 @@ def workflow(git_repo, repo_root):
         write(path, data)
         return path.parent
 
-    def decision(base, *, full=True, registry="models"):
-        return ReleaseDecision(ChangeSet(root, base, "HEAD", "contracts", registry),
-            published_repo=root, consumer_registry="consumers.yml", full=full).evaluate()
+    def decision(base, *, registry="models"):
+        return ReleaseDecision(ChangeSet(root, base, "HEAD", "contracts", registry), ReleaseHistory(root), "consumers.yml").evaluate()
 
     base = commit("existing provider publication")
     publish()
@@ -162,17 +161,9 @@ def test_accumulated_canonical_change_keeps_dependent_impact(workflow):
     assert result["release_allowed"], result
     assert [(c["release"]["kind"], c["release"]["version"]) for c in result["candidate_releases"]] == [
         ("canonical_entity", "1.0.1")]
-    output = root / "impact.json"
-    cli = subprocess.run([sys.executable, "-m", "dpm.cli", "analyze-impact",
-        "--repo-path", str(root), "--base-ref", mr_base, "--head-ref", "HEAD",
-        "--base-path", "contracts", "--registry-path", "models", "--published-repo", str(root),
-        "--consumer-registry", "consumers.yml", "--output", str(output)], capture_output=True, text=True)
-    assert cli.returncode == 0, cli.stdout + cli.stderr
-    impact = json.loads(output.read_text())
-    assert impact["contracts"][0]["kind"] == "canonical_entity"
-    item = impact["assessments"][0]
-    assert item["canonical_entities"] == ["order@1"] and item["notification_required"]
-    assert {c["id"] for c in item["affected_consumers"]} == {"reporting"}
+    item = result["affected_conformers"][0]
+    assert item["manifest"] == "orders/orders" and item["entities"] == ["order@1"]
+    assert {c["id"] for c in item["consumers"]["branch_registered"]} == {"reporting"}
 
 
 def test_working_path_move_requires_no_release_and_keeps_old_pin(workflow):
@@ -217,8 +208,7 @@ def test_physical_layout_is_in_diff_and_descriptor(workflow):
 
 
 @pytest.mark.parametrize("declaration", [None, "nope", {"file": None}, {"file": ""}, {"file": []}])
-@pytest.mark.parametrize("module", ["dpm.cli", "dpm.validators.check_release"])
-def test_malformed_physical_layout_is_a_structured_refusal(workflow, declaration, module):
+def test_malformed_physical_layout_is_a_structured_refusal(workflow, declaration):
     root, _, base, commit, _, edit, _ = workflow
     folder = edit()
     data = read(folder / "manifest.yaml")
@@ -227,11 +217,10 @@ def test_malformed_physical_layout_is_a_structured_refusal(workflow, declaration
     commit()
     output = root / "result.json"
     output.write_text('{"status":"passed"}')
-    command = ["check-release"] if module == "dpm.cli" else []
-    result = subprocess.run([sys.executable, "-m", module, *command,
+    result = subprocess.run([sys.executable, "-m", "dpm.cli", "release-check",
         "--repo-path", str(root), "--base-ref", base, "--head-ref", "HEAD",
-        "--base-path", "contracts", "--registry-path", "models", "--published-repo", str(root),
-        "--consumer-registry", "consumers.yml", "--output", str(output)], capture_output=True, text=True)
+        "--contracts", "contracts", "--models", "models", "--published-repo", str(root),
+        "--consumers", "consumers.yml", "--output", str(output)], capture_output=True, text=True)
     assert result.returncode == 1 and "Traceback" not in result.stdout + result.stderr
     report = json.loads(output.read_text())
     assert report["status"] == "cannot_validate" and report["errors"][0]["stage"] == "shape"
@@ -265,8 +254,7 @@ def test_ref_change_after_decision_construction_cannot_produce_approval(workflow
     root, _, base, commit, publish, edit, _ = workflow
     edit()
     commit()
-    checker = ReleaseDecision(ChangeSet(root, base, "HEAD", "contracts", "models"),
-                              published_repo=root, consumer_registry="consumers.yml", full=True)
+    checker = ReleaseDecision(ChangeSet(root, base, "HEAD", "contracts", "models"), ReleaseHistory(root), "consumers.yml")
     publish()
     with pytest.raises(InputError, match="changed during validation"):
         checker.evaluate()
@@ -284,8 +272,7 @@ def test_ref_change_during_descriptor_build_cannot_pass_final_barrier(workflow, 
         return descriptor
 
     monkeypatch.setattr("dpm.release.release_descriptor", change_refs)
-    checker = ReleaseDecision(ChangeSet(root, base, "HEAD", "contracts", "models"),
-                              published_repo=root, consumer_registry="consumers.yml", full=True)
+    checker = ReleaseDecision(ChangeSet(root, base, "HEAD", "contracts", "models"), ReleaseHistory(root), "consumers.yml")
     with pytest.raises(InputError, match="changed during validation"):
         checker.evaluate()
 
@@ -354,8 +341,7 @@ def test_full_decision_reads_history_from_bare_repo_without_writing_tags(workflo
     bare = root / "publication.git"
     git("clone", "--bare", str(root), str(bare))
     before = git("--git-dir", str(bare), "for-each-ref", "--format=%(refname) %(objectname)")
-    checker = ReleaseDecision(ChangeSet(root, base, "HEAD", "contracts", "models"),
-                              published_repo=bare, consumer_registry="consumers.yml", full=True)
+    checker = ReleaseDecision(ChangeSet(root, base, "HEAD", "contracts", "models"), ReleaseHistory(bare), "consumers.yml")
     result = checker.evaluate()
     assert result["release_allowed"], result
     assert before == git("--git-dir", str(bare), "for-each-ref", "--format=%(refname) %(objectname)")
@@ -434,8 +420,7 @@ def test_explicit_field_removal_in_new_major_preserves_other_meaning_guards(
     write(new / "semantics.yml", meaning)
     git("add", "-A")
     git("commit", "-m", mutation)
-    result = ReleaseDecision(ChangeSet(root, base, "HEAD", "contracts"), published_repo=root,
-                             consumer_registry="consumers.yml", full=True).evaluate()
+    result = ReleaseDecision(ChangeSet(root, base, "HEAD", "contracts"), ReleaseHistory(root), "consumers.yml").evaluate()
     assert result["release_allowed"] == allowed, result
     semantic = result["contracts"][0]["semantics"]
     if mutation == "lose_retained_unit":

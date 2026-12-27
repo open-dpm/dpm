@@ -15,7 +15,7 @@ from dpm.comparison import Catalog, ChangeSet, Contract, Version
 from dpm.dependencies import ReleaseId
 from dpm.lib.inputs import InputError, UnsupportedInput
 from dpm.release import ReleaseDecision
-from dpm.release_history import HISTORY_PREFIX, release_descriptor, release_ref
+from dpm.release_history import HISTORY_PREFIX, ReleaseHistory, release_descriptor, release_ref
 from dpm.sources import GitSource
 
 
@@ -33,6 +33,7 @@ def release_history(git_repo, repo_root):
     shutil.copytree(repo_root / "demo/contracts/orders/v1", root / "demo/contracts/orders/v1")
     (root / "demo/consumers.yml").write_text((repo_root / "demo/consumers.yml").read_text())
     shutil.copytree(repo_root / "examples/canonical", root / "models")
+    shutil.copyfile(repo_root / "demo/dpm-policy.yaml", root / "dpm-policy.yaml")
     consumers = root / "demo/consumers.yml"
     data = load(consumers)
     data["consumers"][1]["version"] = "1.0.0"
@@ -47,16 +48,12 @@ def release_history(git_repo, repo_root):
     return root, git, base, checkpoint
 
 
-def decision(history, *, full=True, head="HEAD", registries=True):
+def decision(history, *, head="HEAD", registries=True):
     root, _, base, _ = history
     publish_base(history)
     comparison = ChangeSet(root, base, head, "demo/contracts", "models")
-    return ReleaseDecision(
-        comparison,
-        full=full,
-        published_repo=root if registries else None,
-        consumer_registry="demo/consumers.yml" if registries else None,
-    ).evaluate()
+    return ReleaseDecision(comparison, ReleaseHistory(root if registries else None),
+                           "demo/consumers.yml" if registries else None).evaluate()
 
 
 def candidate(history, version="1.0.1"):
@@ -101,33 +98,37 @@ def codes(report):
     }
 
 
-def cli_result(history, command="check-release", module="dpm.cli"):
+def cli_result(history):
     root, _, base, _ = history
     publish_base(history)
     output = root / "release-result.json"
     output.write_text('{"status":"passed"}')
-    args = [command] if module == "dpm.cli" else []
-    args += [
+    args = [
+        "release-check",
         "--repo-path",
         str(root),
         "--base-ref",
         base,
         "--head-ref",
         "HEAD",
-        "--base-path",
+        "--contracts",
         "demo/contracts",
-        "--registry-path",
+        "--models",
         "models",
         "--published-repo",
         str(root),
-        "--consumer-registry",
+        "--consumers",
         "demo/consumers.yml",
         "--output",
         str(output),
     ]
-    result = subprocess.run([sys.executable, "-m", module, *args], capture_output=True, text=True)
+    result = subprocess.run([sys.executable, "-m", "dpm.cli", *args], capture_output=True, text=True)
     assert "Traceback" not in result.stdout + result.stderr
     return result.returncode, json.loads(output.read_text())
+
+
+def pins(item, key="branch_registered"):
+    return {pin["id"] for pin in item["consumers"][key]}
 
 
 def add_v2(history, repo_root, *, migrate=False):
@@ -197,7 +198,7 @@ def test_changed_contents_determine_minimum_not_the_upstream_label(
         elif change == "required":
             data["fields"].append({"name": "note", "type": "string"})
         elif change == "default":
-            next(f for f in data["fields"] if f["name"] == "total_amount")["default"] = 42.0
+            next(f for f in data["fields"] if f["name"] == "total_amount")["default"] = "\u0000"
         else:
             data["fields"] = [f for f in data["fields"] if f["name"] != "total_amount"]
         path.write_text(json.dumps(data))
@@ -549,67 +550,6 @@ def test_malformed_or_noninjective_conformance_never_passes(release_history, ref
         )
 
 
-def test_cli_installed_paths_recompute_after_forged_classification(
-    release_history, repo_root, tmp_path
-):
-    folder = candidate(release_history, "1.9.0")
-    path = folder / "semantics.yml"
-    data = load(path)
-    data["measurements"]["total_amount"]["scale"] = "0.01"
-    dump(path, data)
-    release_history[3]()
-    root, _, base, _ = release_history
-    publish_base(release_history)
-    args = [
-        "--repo-path",
-        str(root),
-        "--base-ref",
-        base,
-        "--head-ref",
-        "HEAD",
-        "--base-path",
-        "demo/contracts",
-        "--registry-path",
-        "models",
-    ]
-    upstream = tmp_path / "upstream.json"
-    result = subprocess.run(
-        [sys.executable, "-m", "dpm.cli", "breaking-changes", *args, "--output", str(upstream)],
-        capture_output=True,
-        text=True,
-    )
-    assert result.returncode == 0, result.stderr
-    data = json.loads(upstream.read_text())
-    for change in data["changes"]:
-        change["change_type"] = "patch"
-    upstream.write_text(json.dumps(data))
-    for command in ["check-version", "suggest-version", "analyze-impact", "check-release"]:
-        out = tmp_path / f"{command}.json"
-        result = subprocess.run(
-            [
-                sys.executable,
-                "-m",
-                "dpm.cli",
-                command,
-                *args,
-                "--breaking-changes-file",
-                str(upstream),
-                "--published-repo",
-                str(root),
-                "--consumer-registry",
-                "demo/consumers.yml",
-                "--output",
-                str(out),
-            ],
-            capture_output=True,
-            text=True,
-        )
-        assert result.returncode == 1, result.stdout + result.stderr
-        report = json.loads(out.read_text())
-        assert report["status"] != "passed" and not report["release_allowed"]
-        assert "requires_new_major" in codes(report)
-
-
 @pytest.mark.parametrize("confirmation", [False, True])
 def test_adding_canonical_mapping_does_not_hide_old_unknown_units(release_history, confirmation):
     root, git, _, checkpoint = release_history
@@ -663,6 +603,8 @@ def test_crossmajor_confirmation_uses_base_names_and_types(
     del data["measurements"]
     del data["interpretation"]["time_basis"]
     dump(old, data)
+    # The company unit rule would also refuse the retained, unmeasured v1.
+    (root / "dpm-policy.yaml").unlink()
     base = checkpoint("old unknown meaning")
     history = root, git, base, checkpoint
     add_v2(history, repo_root)
@@ -686,16 +628,14 @@ def test_crossmajor_confirmation_uses_base_names_and_types(
     data["ai_hints"]["default_time_field"] = "created_at"
     dump(folder / "semantics.yml", data)
     checkpoint("crossmajor physical rename and base confirmation")
-    # The retained legacy v1 is unmeasured; isolate the shared version/meaning
-    # decision from the demo's additional full-release unit requirement.
-    exit_code, result = cli_result(history, "check-version")
+    exit_code, result = cli_result(history)
     assert result["status"] == expected, result
     assert exit_code == (0 if expected == "passed" else 1)
     if expected == "passed":
         assert result["contracts"][0]["semantics"]["state"] == "confirmed_by_declaration"
     else:
         assert result["contracts"][0]["semantics"]["status"] == "cannot_validate"
-    assert not result["release_allowed"]
+    assert result["release_allowed"] == (expected == "passed")
 
 
 def test_unmapped_crossmajor_rename_cannot_be_declared_a_new_measurement(
@@ -715,45 +655,12 @@ def test_unmapped_crossmajor_rename_cannot_be_declared_a_new_measurement(
     del manifest["metadata"]["conforms_to"]
     dump(folder / "manifest.yaml", manifest)
     checkpoint("rename without common canonical identity")
-    exit_code, result = cli_result(history, "check-version")
+    exit_code, result = cli_result(history)
     assert exit_code == 1 and result["status"] == "cannot_validate"
     semantic = result["contracts"][0]["semantics"]
     assert semantic["status"] == "cannot_validate" and any(
         "correspondence is unknown" in e for e in semantic["errors"]
     )
-
-
-def test_archives_cannot_authorize_release(release_history):
-    with pytest.raises(InputError, match="use --published-repo"):
-        ReleaseDecision(ChangeSet(release_history[0], release_history[2], "HEAD", "demo/contracts", "models"),
-                        release_catalog="demo/releases/catalog.yml", full=True)
-
-
-@pytest.mark.parametrize("direct", [False, True])
-@pytest.mark.parametrize("command,local", [
-    ("check-release", False), ("check-version", False),
-    ("suggest-version", False), ("analyze-impact", False),
-    ("suggest-version", True), ("analyze-impact", True),
-])
-def test_removed_catalog_option_is_rejected_before_mode_or_report(
-    tmp_path, repo_root, command, local, direct
-):
-    modules = {"check-release": "check_release", "check-version": "check_version_bump",
-               "suggest-version": "suggest_version", "analyze-impact": "analyze_impact"}
-    module = "dpm.validators." + modules[command] if direct else "dpm.cli"
-    prefix = [] if direct else [command]
-    report = tmp_path / "unbound.json"
-    report.write_text('{"changes":[]}')
-    output = tmp_path / "result.json"
-    output.write_text('{"status":"passed"}')
-    options = ["--local", "--manifest", str(repo_root / "examples/orders/orders/manifest.yaml")] if local else []
-    result = subprocess.run([sys.executable, "-m", module, *prefix, *options,
-        "--release-catalog", "old.yml", "--breaking-changes-file", str(report),
-        "--output", str(output)], capture_output=True, text=True)
-    assert result.returncode == 1 and "Traceback" not in result.stdout + result.stderr
-    data = json.loads(output.read_text())
-    assert data["status"] == "cannot_validate"
-    assert data["errors"][0]["stage"] == "release_catalog_removed"
 
 
 def test_missing_base_registry_does_not_prove_added_consumers(release_history):
@@ -770,20 +677,6 @@ def test_missing_base_registry_does_not_prove_added_consumers(release_history):
     assert any("base consumer registry is unknown" in f["message"] for f in result["findings"])
 
 
-@pytest.mark.parametrize("module", ["dpm.cli", "dpm.validators.suggest_version"])
-def test_git_suggestion_needs_no_upstream_and_replaces_stale_json(release_history, module):
-    folder = candidate(release_history)
-    path = folder / "manifest.yaml"
-    data = load(path)
-    data["metadata"]["description"] += " clarified"
-    dump(path, data)
-    release_history[3]()
-    exit_code, result = cli_result(release_history, "suggest-version", module)
-    assert exit_code == 0 and result["status"] == "passed", result
-    assert result["suggestions"][0]["suggested_version"] == "1.0.1"
-    assert not result["release_allowed"]
-
-
 @pytest.mark.parametrize("event", ["removed", "unsupported"])
 def test_impact_keeps_known_pins_after_schema_or_lifecycle_failure(release_history, event):
     root = release_history[0]
@@ -795,14 +688,12 @@ def test_impact_keeps_known_pins_after_schema_or_lifecycle_failure(release_histo
         data["version"] = "99.0"
         dump(path, data)
     release_history[3]()
-    exit_code, result = cli_result(release_history, "analyze-impact")
+    exit_code, result = cli_result(release_history)
     assert exit_code == 1 and result["status"] != "passed"
-    assessment = result["assessments"][0]
-    assert {c["id"] for c in assessment["affected_consumers"]} == {"reporting", "customer_service"}
-    assert {c["id"] for c in assessment["base_consumers"]} == {"reporting", "customer_service"}
-    assert assessment["notification_required"]
+    item = result["contracts"][0]
+    assert pins(item) == pins(item, "branch_base") == {"reporting", "customer_service"}
     if event == "removed":
-        assert assessment["change_type"] == "breaking"
+        assert item["minimum_bump"] == "major"
 
 
 def test_supported_branch_cannot_retire_with_an_otherwise_valid_patch(release_history):
@@ -817,16 +708,13 @@ def test_supported_branch_cannot_retire_with_an_otherwise_valid_patch(release_hi
     assert not result["release_allowed"]
 
 
-@pytest.mark.parametrize(
-    "command", ["check-version", "suggest-version", "analyze-impact", "check-release"]
-)
-def test_new_commands_replace_success_on_unsupported_semantics(release_history, command):
+def test_unsupported_semantics_replaces_a_stale_success(release_history):
     path = release_history[0] / "demo/contracts/orders/v1/semantics.yml"
     data = load(path)
     data["version"] = "99.0"
     dump(path, data)
     release_history[3]()
-    exit_code, result = cli_result(release_history, command)
+    exit_code, result = cli_result(release_history)
     assert exit_code == 1 and result["status"] == "unsupported", result
     assert not result.get("release_allowed", False)
 
@@ -860,15 +748,11 @@ def test_canonical_change_reports_registered_product_consumers(release_history):
     data["metadata"]["description"] += " clarified"
     dump(path, data)
     release_history[3]()
-    exit_code, result = cli_result(release_history, "analyze-impact")
+    exit_code, result = cli_result(release_history)
     assert exit_code == 0 and result["status"] == "passed", result
-    assessment = result["assessments"][0]
-    assert (
-        assessment["manifest"] == "orders/orders"
-        and assessment["change_type"] == "canonical_dependency_changed"
-    )
-    assert {c["id"] for c in assessment["affected_consumers"]} == {"reporting", "customer_service"}
-    assert assessment["notification_required"]
+    item = result["affected_conformers"][0]
+    assert item["manifest"] == "orders/orders" and item["minimum_bump"] == "patch"
+    assert pins(item) == {"reporting", "customer_service"}
 
 
 def test_missing_published_source_is_unknown(release_history):
@@ -881,6 +765,7 @@ def first_product_history(
 ):
     root, git = git_repo
     shutil.copytree(repo_root / "examples/canonical", root / "models")
+    shutil.copyfile(repo_root / "demo/dpm-policy.yaml", root / "dpm-policy.yaml")
     (root / "demo").mkdir()
     if base_registry:
         dump(root / "demo/consumers.yml", {"version": "1.0", "consumers": []})
@@ -912,20 +797,19 @@ def first_product_history(
 
 @pytest.mark.parametrize("registered", [False, True])
 @pytest.mark.parametrize("canonical_changed", [False, True])
-@pytest.mark.parametrize("command", ["check-release", "analyze-impact"])
 def test_first_product_release_with_explicit_base_inventories(
-    git_repo, repo_root, registered, canonical_changed, command
+    git_repo, repo_root, registered, canonical_changed
 ):
     history = first_product_history(
         git_repo, repo_root, registered=registered, canonical_changed=canonical_changed
     )
-    exit_code, result = cli_result(history, command)
+    exit_code, result = cli_result(history)
     if registered:
         assert exit_code == 1 and result["status"] == "cannot_validate", result
         assert result["errors"][0]["stage"] == "release_resolution"
         return  # A first candidate cannot be pinned before actual publication.
     assert exit_code == 0 and result["status"] == "passed", result
-    assert result["release_allowed"] == (command == "check-release")
+    assert result["release_allowed"]
     item = next(i for i in result["contracts"] if i["kind"] == "data_product")
     assert item["lifecycle"] == "first_release"
     assert item["compatibility"]["status"] == "not_applicable"
@@ -935,8 +819,6 @@ def test_first_product_release_with_explicit_base_inventories(
         assert item["consumers"]["registered"] == []
         assert item["consumers"]["risk"] == "unknown"
         assert not result["consumer_migrations"]
-        if command == "analyze-impact":
-            assert not result["assessments"][0]["notification_required"]
 
 
 @pytest.mark.parametrize("which", ["base", "head"])
@@ -969,19 +851,27 @@ def test_empty_first_release_preserves_governance_and_corporate_checks(
     assert ("canonical_unit_mismatch" if violation == "unit" else "owner_required") in codes(result)
 
 
-def test_empty_registry_does_not_exempt_an_existing_product(release_history):
+@pytest.mark.parametrize("change", ["description", "removed_field"])
+def test_product_without_registered_consumers_can_be_released(release_history, change):
+    """The registry lists critical readers; the version rules still protect the others."""
     history = release_history
     dump(history[0] / "demo/consumers.yml", {"version": "1.0", "consumers": []})
     base = history[3]("explicitly empty registry for existing product")
     history = history[0], history[1], base, history[3]
     folder = candidate(history)
-    data = load(folder / "manifest.yaml")
-    data["metadata"]["description"] += " Clarified."
-    dump(folder / "manifest.yaml", data)
+    if change == "description":
+        data = load(folder / "manifest.yaml")
+        data["metadata"]["description"] += " Clarified."
+        dump(folder / "manifest.yaml", data)
+    else:
+        schema = json.loads((folder / "schema.avsc").read_text())
+        schema["fields"] = [field for field in schema["fields"] if field["name"] != "customer_id"]
+        (folder / "schema.avsc").write_text(json.dumps(schema))
     history[3]()
     exit_code, result = cli_result(history)
-    assert exit_code == 1 and "consumers_unknown" in codes(result)
-    assert not result["release_allowed"]
+    assert "no_registered_consumers" in codes(result) and "consumers_unknown" not in codes(result)
+    assert result["release_allowed"] == (change == "description"), result
+    assert exit_code == (0 if change == "description" else 1)
 
 
 def test_new_major_can_precede_its_first_consumer_migration(release_history, repo_root):
@@ -992,10 +882,6 @@ def test_new_major_can_precede_its_first_consumer_migration(release_history, rep
     consumers = result["contracts"][0]["consumers"]
     assert {pin["version"] for pin in consumers["registered"]} == {"1.0.0"}
     assert consumers["branch_registered"] == [] and consumers["context_sufficient"]
-    exit_code, result = cli_result(release_history, "analyze-impact")
-    assert exit_code == 0, result
-    assert result["assessments"][0]["affected_consumers"] == []
-    assert not result["assessments"][0]["notification_required"]
 
 
 def test_moved_provider_keeps_identity_without_a_release(release_history):
@@ -1040,13 +926,13 @@ def test_canonical_impact_uses_only_exact_dependencies(release_history, unrelate
     change_canonical(root, "customer" if unrelated == "entity" else "order",
                      1 if unrelated == "entity" else 2, "remove")
     checkpoint()
-    exit_code, result = cli_result((root, git, base, checkpoint), "analyze-impact")
+    exit_code, result = cli_result((root, git, base, checkpoint))
     assert exit_code == 1, result  # The unrelated breaking change must still fail.
-    assessment = result["assessments"][0]
-    assert assessment["canonical_entities"] == ["order@1"]
-    assert assessment["canonical_minimum_bump"] == "patch"
-    assert assessment["risk_level"] == "normal"
-    assert assessment["canonical_changes"] == [{"entity": "order@1", "minimum_bump": "patch"}]
+    item = result["affected_conformers"][0]
+    assert item["entities"] == ["order@1"]
+    assert item["minimum_bump"] == "patch"
+    assert item["consumers"]["risk"] == "normal"
+    assert item["canonical_changes"] == [{"entity": "order@1", "minimum_bump": "patch"}]
 
 
 def test_impact_combines_only_actual_dependencies(release_history):
@@ -1066,12 +952,12 @@ def test_impact_combines_only_actual_dependencies(release_history):
     change_canonical(root, "customer", change="minor")
     change_canonical(root, "payment", change="remove")
     checkpoint()
-    exit_code, result = cli_result((root, git, base, checkpoint), "analyze-impact")
+    exit_code, result = cli_result((root, git, base, checkpoint))
     assert exit_code == 1, result
-    item = result["assessments"][0]
-    assert item["canonical_entities"] == ["customer@1", "order@1"]
-    assert item["canonical_minimum_bump"] == "minor"
-    assert item["risk_level"] == "normal"
+    item = result["affected_conformers"][0]
+    assert item["entities"] == ["customer@1", "order@1"]
+    assert item["minimum_bump"] == "minor"
+    assert item["consumers"]["risk"] == "normal"
 
 
 def test_canonical_namespace_change_keeps_the_removal_impact(release_history):
@@ -1080,12 +966,12 @@ def test_canonical_namespace_change_keeps_the_removal_impact(release_history):
     data["metadata"]["namespace"] = "other"
     dump(path, data)
     release_history[3]("canonical identity changed, reference name stayed the same")
-    exit_code, result = cli_result(release_history, "analyze-impact")
+    exit_code, result = cli_result(release_history)
     assert exit_code == 1 and "branch_removed" in codes(result)
-    item = result["assessments"][0]
-    assert item["canonical_entities"] == ["order@1"]
-    assert item["canonical_minimum_bump"] == "major"
-    assert item["risk_level"] == "high"
+    item = result["affected_conformers"][0]
+    assert item["entities"] == ["order@1"]
+    assert item["minimum_bump"] == "major"
+    assert item["consumers"]["risk"] == "high"
 
 
 def test_branch_impact_and_simultaneous_canonical_change(release_history, repo_root):
@@ -1098,26 +984,24 @@ def test_branch_impact_and_simultaneous_canonical_change(release_history, repo_r
     data["metadata"]["description"] += " Clarified."
     dump(folder / "manifest.yaml", data)
     history[3]("v1 patch")
-    exit_code, result = cli_result(history, "analyze-impact")
+    exit_code, result = cli_result(history)
     assert exit_code == 0, result
-    first = result["assessments"][0]
+    first = result["contracts"][0]
     assert first["branch_id"]["major"] == 1
-    assert {c["id"] for c in first["affected_consumers"]} == {"reporting"}
-    assert {c["id"] for c in first["base_consumers"]} == {"reporting"}
+    assert pins(first) == pins(first, "branch_base") == {"reporting"}
     # Keep the all-major migration overview available in the underlying result.
     assert {c["id"] for c in result["contracts"][0]["consumers"]["registered"]} == {
         "reporting", "customer_service"
     }
     change_canonical(history[0], "order", change="minor")
     history[3]("canonical minor as well")
-    exit_code, result = cli_result(history, "analyze-impact")
+    exit_code, result = cli_result(history)
     assert exit_code == 0, result
-    by_major = {a["branch_id"]["major"]: a for a in result["assessments"]}
-    assert by_major[1]["minimum_bump"] == "patch"
-    assert by_major[1]["canonical_minimum_bump"] == "minor"
-    assert by_major[1]["canonical_entities"] == ["order@1"]
-    assert {c["id"] for c in by_major[1]["affected_consumers"]} == {"reporting"}
-    assert {c["id"] for c in by_major[2]["affected_consumers"]} == {"customer_service"}
+    own = next(c for c in result["contracts"] if c["kind"] == "data_product")
+    assert own["minimum_bump"] == "patch"
+    by_major = {item["major"]: item for item in result["affected_conformers"]}
+    assert by_major[1]["minimum_bump"] == "minor" and by_major[1]["entities"] == ["order@1"]
+    assert pins(by_major[1]) == {"reporting"} and pins(by_major[2]) == {"customer_service"}
 
 
 def test_new_canonical_major_keeps_old_definition_and_exact_snapshot(release_history):

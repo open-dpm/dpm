@@ -141,7 +141,7 @@ def run(args) -> dict:
             require_published(history, checkpoint, source_commit=base)
             verify_terminal(repo, policy, checkpoint, history)
             report = ReleaseDecision(ChangeSet(repo, base, head, policy.contracts_root, policy.registry_root),
-                published_history=history, consumer_registry=policy.consumer_registry, full=True).evaluate()
+                                     history, policy.consumer_registry).evaluate()
             if current_commit(repo, policy.target_ref) != base:
                 raise ValueError("local target changed during preview")
             return report

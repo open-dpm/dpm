@@ -1,5 +1,7 @@
 # Canonical model conformance (Enterprise Data Model)
 
+[Русская версия](ru/canonical-model.md)
+
 DPM lets a data product declare that it represents a shared business entity —
 `Customer`, `Account`, `AircraftObservation` — and checks, in CI, that it
 actually carries that entity's mandatory attributes. In DMBOK terms this is
@@ -36,8 +38,8 @@ canonical/
 
 The entity's **mandatory attributes are the non-nullable fields** of its
 `schema.avsc`. A field is optional only when its Avro type includes `null`;
-a default or `required: false` alone does not make it optional. See
-`templates/canonical-entity-template/`.
+a default or `required: false` alone does not make it optional.
+Create one with `dpm init --model NAME`.
 
 ## Declaring conformance
 
@@ -59,7 +61,7 @@ metadata:
 Check it:
 
 ```bash
-dpm validate-conformance --all --registry-path path/to/canonical
+dpm check --models path/to/canonical
 ```
 
 A missing mandatory attribute, an incompatible type, or a nullable field used
@@ -78,14 +80,15 @@ For a breaking change, create a separate `vN/` directory with the new major vers
 Before a major bump or a sunset, list the conformers so you can notify them:
 
 ```bash
-dpm conformance-impact --entity customer --version 1 --base-path .
+dpm graph --format json
 ```
 
-This scans manifests for `conforms_to: customer@1` and prints each
-product with its owner contact.
+In `edges`, find the products whose `entity` is `customer@1`; `products` lists the
+owner of each. When a change touches the model itself, `dpm release-check` reports its
+conformers and their registered consumers in `affected_conformers`.
 
 > **Limitation.** The list is only as complete as the manifests visible under
-> `--base-path`. In a multi-repo setup, products live in many domain repos, so
+> the contracts directory. In a multi-repo setup, products live in many domain repos, so
 > run this against an aggregated checkout or a central catalog to be
 > exhaustive. With a single repo it covers exactly that repo.
 

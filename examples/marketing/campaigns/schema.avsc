@@ -21,7 +21,12 @@
     },
     {
       "name": "budget",
-      "type": "double",
+      "type": {
+        "type": "bytes",
+        "logicalType": "decimal",
+        "precision": 18,
+        "scale": 2
+      },
       "doc": "Total campaign budget in EUR"
     },
     {

@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 """
 Render the conformance graph: data products <-> canonical entities.
 
@@ -21,9 +20,6 @@ in DPM, so none are drawn.
 Output is Mermaid (default; GitLab and GitHub render it inline in Markdown) or
 JSON (a machine-readable model for a future viewer).
 
-Usage:
-    python graph.py --base-path examples --registry-path examples/canonical
-    python graph.py --base-path examples --registry-path examples/canonical --format json
 """
 
 from __future__ import annotations
@@ -37,12 +33,10 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from dpm import selection
 from dpm.avro import is_nullable
 from dpm.comparison import Catalog
-from dpm.lib.inputs import run_checked
 from dpm.manifest_loader import ManifestLoader
-from dpm.selection import add_source_arguments, loader_from_args, snapshot_binding
-from dpm.sources import GitSource
 from dpm.validators.validate_conformance import ENTITY_REF_RE
 from dpm.validators.validate_manifest import CANONICAL_ENTITY_KIND
 
@@ -75,6 +69,7 @@ class ProductNode:
     name: str  # "namespace/name" display label
     namespace: str
     manifest: str
+    owner: dict[str, str] = dataclasses.field(default_factory=dict)  # team and email
 
     @property
     def key(self) -> str:
@@ -163,11 +158,14 @@ def build_graph(base_path: Path, registry_path: Path | None, loader: ManifestLoa
 
         name = metadata.get("name")
         namespace = metadata.get("namespace")
+        owner = metadata.get("owner")
+        owner = owner if isinstance(owner, dict) else {}
         product = ProductNode(
             name=f"{namespace if isinstance(namespace, str) else '?'}/"
             f"{name if isinstance(name, str) else '?'}",
             namespace=namespace if isinstance(namespace, str) else "?",
             manifest=str(manifest_path),
+            owner={key: str(owner[key]) for key in ("team", "email") if owner.get(key)},
         )
         products.append(product)
 
@@ -282,46 +280,24 @@ def render_json(graph: Graph) -> str:
     )
 
 
-def main(argv=None) -> None:
-    """Entry point."""
-    parser = argparse.ArgumentParser(
-        description="Render the conformance graph (products <-> canonical entities)"
-    )
-    parser.add_argument(
-        "--base-path", default=".", help="Base path to scan for product manifests"
-    )
-    parser.add_argument(
-        "--registry-path", help="Path to the canonical registry (optional but recommended)"
-    )
-    parser.add_argument(
-        "--format", choices=["mermaid", "json"], default="mermaid", help="Output format"
-    )
+def add_arguments(parser: argparse.ArgumentParser) -> None:
+    selection.add_arguments(parser)
+    parser.add_argument("--format", choices=["mermaid", "json"], default="mermaid", help="Output format")
     parser.add_argument("--output", help="Write output to a file instead of stdout")
 
-    add_source_arguments(parser)
-    args = parser.parse_args(argv)
-    run_checked(lambda: _run(args, parser), args.output)
 
-
-def _run(args: argparse.Namespace, parser: argparse.ArgumentParser) -> None:
-    registry_path = Path(args.registry_path) if args.registry_path else None
-    loader = loader_from_args(args)
-    graph = build_graph(Path(args.base_path or "."), registry_path, loader)
+def run(args: argparse.Namespace) -> None:
+    source = selection.open_source(args)
+    chosen = selection.layout(source, args)
+    roots = selection.roots(source, chosen)
+    loader = ManifestLoader(Path(chosen.contracts), source, roots)
+    graph = build_graph(Path(chosen.contracts), Path(chosen.models) if len(roots) > 1 else None, loader)
     output = render_json(graph) if args.format == "json" else render_mermaid(graph)
-    if isinstance(loader.source, GitSource) and args.format == "json":
-        data = json.loads(output)
-        data["snapshot"] = snapshot_binding(loader)
-        output = json.dumps(data, indent=2)
-
+    binding = selection.snapshot_binding(source, chosen)
+    if binding and args.format == "json":
+        output = json.dumps({**json.loads(output), "snapshot": binding}, indent=2, ensure_ascii=False)
     if args.output:
-        with open(args.output, "w", encoding="utf-8") as f:
-            f.write(output + "\n")
+        Path(args.output).write_text(output + "\n", encoding="utf-8")
         print(f"Graph written to: {args.output}")
     else:
         print(output)
-
-    sys.exit(0)
-
-
-if __name__ == "__main__":
-    main()

@@ -111,7 +111,7 @@ def main() -> None:
     (output / "source-files.json").write_text(json.dumps(source_hashes, sort_keys=True, indent=2) + "\n")
     for name in ["gate.py", "deploy.py"]:
         shutil.copyfile(HERE / "runtime" / name, output / name)
-    for name in ["install-runtime.py", "ci-check.py", "ci-agent.py", "git-askpass.py"]:
+    for name in ["install-runtime.py", "ci-agent.py", "git-askpass.py"]:
         shutil.copyfile(HERE / name, output / name)
     shutil.copyfile(ROOT / "ci/gitlab/dpm-manifests.yml", output / "ci-template.yml")
     # A small complete archive is also embedded for the server's verified installer.

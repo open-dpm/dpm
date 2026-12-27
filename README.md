@@ -1,5 +1,7 @@
 # DPM — Data Product Manifest
 
+**English** · [Русский](docs/ru/README.md)
+
 [![CI](https://github.com/open-dpm/dpm/actions/workflows/ci.yml/badge.svg)](https://github.com/open-dpm/dpm/actions/workflows/ci.yml)
 [![License: AGPL-3.0](https://img.shields.io/badge/license-AGPL--3.0-blue.svg)](LICENSE)
 [![Python 3.11+](https://img.shields.io/badge/python-3.11%2B-blue.svg)](pyproject.toml)
@@ -50,51 +52,13 @@ The configured checks evaluate proposed contract changes. Product owners coordin
 
 ## Check results
 
-Validation and change-report commands distinguish a completed result (`passed` or `failed`) from an input failure
-(`cannot_validate`). Invalid Git refs, unreadable resources and malformed YAML/JSON
-produce a nonzero exit and a diagnostic containing the source, stage and cause.
-When a JSON output path is provided, the failed-check report replaces any previous
-success report if the path is writable. Treat a report-write failure as a failed
-run; do not reuse an older output file. Version and impact commands reject
-`cannot_validate` upstream reports. Python readers raise `dpm.lib.inputs.InputError`.
+`dpm check` and `dpm release-check` distinguish a completed result (`passed` or `failed`) from an input that could not be evaluated (`cannot_validate`, `unsupported`). Anything except `passed` exits with a nonzero code. With `--output report.json`, a failed run replaces an earlier successful report.
 
-Git comparisons read both commits, including their declared resources, without
-reading the working copy. `--base-path` selects the catalogue directly (default
-`.`); this toolkit repository uses `--base-path examples` to exclude templates.
-`--registry-path` selects canonical declarations in the same commit. Paths and
-schema filenames can vary; resource paths stay inside each manifest's directory.
-Symlinks, submodules, absolute resource paths and parent-directory escapes are
-rejected. A missing or malformed selected input produces `cannot_validate`.
+`dpm release-check` compares two Git commits and never reads the working copy. It resolves earlier versions and registered consumers through the published history on the remote. Without a started or intact history it refuses to decide.
 
-Contracts match by `namespace/name`, kind and major version, so moving a directory
-preserves identity. Flat directories and `vN/` directories are supported; `vN`
-must match the declared major. Only one full SemVer release may represent a branch
-in each commit. Duplicate branches are errors. An identity or major change appears
-as a removal and an addition; no predecessor is guessed.
+Contracts match by `namespace/name`, kind and major version, so moving a directory preserves identity. Directory layouts and schema filenames are free; `vN/` must match the declared major. Symlinks, submodules and paths that leave the manifest's directory are rejected.
 
-```bash
-dpm breaking-changes --base-ref main --head-ref HEAD \
-  --base-path examples --registry-path examples/canonical --output changes.json
-dpm suggest-version --breaking-changes-file changes.json --published-repo /path/to/published.git
-dpm validate-conformance --all --ref HEAD \
-  --base-path examples --registry-path examples/canonical
-```
-
-Git reports bind the resolved base/head commits and both roots. Version and impact
-consumers inherit this selection and reject mismatches. An unbound legacy report
-is accepted only by explicit `--local --manifest PATH` in version suggestion and
-impact analysis. Git version checks, suggestions and impact analysis now recompute
-the common release decision, including first releases, explicit predecessors and
-branch removal. Version checks use the last published Git snapshot per major,
-with an explicit `--published-repo`. PATCH/MINOR edit one working directory;
-historical releases need no copied folders. Exact consumer dependencies resolve
-through published descriptors and a consumer registry; missing registrations mean
-unknown impact. Candidates cannot be pinned before publication.
-Single-snapshot validation and graph commands accept `--ref`; without it they read
-local files. Avro uses the pinned native engine and the explicit
-[supported profile](docs/avro.md), with both reader/writer directions reported.
-`check-release` combines version, declared meaning and dependency policy with these
-native checks. See [local release policy](docs/release-policy.md) for its scope.
+See [the release rules](docs/release-policy.md) and [the supported Avro profile](docs/avro.md).
 
 ## Security and privacy
 
@@ -149,8 +113,8 @@ graph LR
 ```
 
 ```bash
-dpm graph --base-path examples --registry-path examples/canonical
-dpm graph --base-path examples --registry-path examples/canonical --format json
+dpm graph --contracts examples --models examples/canonical
+dpm graph --contracts examples --models examples/canonical --format json
 ```
 
 The full catalog graph — deprecated entities, entities with no conformer, and every product — is in [docs/visualization.md](docs/visualization.md).
@@ -163,8 +127,8 @@ cd dpm
 python -m venv .venv && source .venv/bin/activate
 pip install -e ".[dev]"
 
-# Validate example manifest
-dpm validate examples/orders/orders/manifest.yaml
+# Check the example contracts
+dpm check --contracts examples --models examples/canonical
 
 # Run tests
 pytest
@@ -180,76 +144,89 @@ examples/orders/orders/
 ├── schema.avsc            # Avro schema
 ├── semantics.yml          # Business meaning, AI/RAG hints
 ├── sla.yml                # Freshness, availability, retention
+├── skills/                # Instructions for AI agents that use the data
 └── CODEOWNERS             # Review ownership
 ```
 
-The [starter bundle](docs/getting-started.md#create-new-data-product) also includes a physical layout and an operations runbook.
+`dpm init` creates the same files for a new contract, plus a physical layout and an operations runbook.
 
 ## CLI
 
 | Command | Description |
 |---------|-------------|
-| `dpm validate` | Validate manifest structure and references |
-| `dpm governance` | Check governance requirements (owner, SLA, PII) |
-| `dpm breaking-changes` | Detect breaking schema changes in git diff |
-| `dpm suggest-version` | Suggest a SemVer bump |
-| `dpm check-version` | Check the proposed version |
-| `dpm check-release` | Evaluate the contract against published history and registered consumers |
-| `dpm analyze-impact` | Report affected consumers and canonical dependencies |
-| `dpm validate-conformance` | Check products conform to canonical entities (EDM) |
-| `dpm conformance-impact` | List products conforming to an `entity@major` |
-| `dpm graph` | Render the conformance graph (products ↔ canonical entities) as Mermaid/JSON |
+| `dpm init` | Create the repository layout, a new contract or a canonical model |
+| `dpm check` | Check structure, governance, SLA and conformance to canonical models |
+| `dpm release-check` | Decide whether a change can be released: version, compatibility, meaning, SLA, consumers |
+| `dpm publish` | Record accepted versions as release tags (dry run without `--push`) |
+| `dpm export odcs` | Write a contract as an Open Data Contract Standard document |
+| `dpm context` | Describe one contract for an AI agent or a new reader, in one file |
+| `dpm graph` | Render products and canonical models as Mermaid or JSON |
+
+DPM reads the directory layout from [`dpm.yaml`](docs/release-policy.md#publish-accepted-versions) and company requirements from [`dpm-policy.yaml`](docs/release-policy.md#declared-measurement-meaning).
 
 The rules these commands enforce are documented in [docs/DATA_GOVERNANCE_SPEC.md](docs/DATA_GOVERNANCE_SPEC.md).
 Connecting contracts to a canonical / Enterprise Data Model is described in [docs/canonical-model.md](docs/canonical-model.md).
 Visualizing that model is described in [docs/visualization.md](docs/visualization.md).
 
-### Migrating existing manifests
+### Migrating from 0.3
 
-The `quality_rules` section, its rules-file format and `dpm validate-rules` command
-have been removed. Remove the section and delete its rules file. Both `dpm validate`
-and `dpm governance` reject the old field, including null or empty values, for data
-products and canonical entities. No replacement quality declaration or adapter is provided.
+| 0.3 command | 0.4 |
+|---------|-----|
+| `validate`, `governance`, `validate-conformance` | `check` |
+| `check-release`, `check-version`, `breaking-changes` | `release-check` |
+| `suggest-version` | `contracts[].suggested_version` in the `release-check` report |
+| `analyze-impact` | `contracts[].consumers` and `affected_conformers[].consumers` in the same report |
+| `conformance-impact` | `graph --format json` |
+
+The options are now `--contracts` (was `--base-path`), `--models` (was `--registry-path`), `--consumers` (was `--consumer-registry`) and `--output` everywhere. Defaults come from `dpm.yaml`.
+
+The `quality_rules` section is no longer supported. Remove it and delete its rules file; `dpm check` rejects the old field, including null or empty values.
 
 ## CI integration
 
-- **GitLab CI** (recommended for corporate/self-hosted): see [docs/ci-gitlab.md](docs/ci-gitlab.md)
+- **GitLab CI** (recommended for corporate/self-hosted): ready Docker jobs, no changes on the GitLab server; see [docs/ci-gitlab.md](docs/ci-gitlab.md)
 - **GitHub Actions** (public repo): see [docs/ci-github.md](docs/ci-github.md)
 
-For protected GitLab publication, the platform team installs the gate and pins the reviewed CI configuration in a separately controlled project.
+When project Maintainers must not be able to bypass the check, the platform team installs the server-side gate and pins the reviewed CI configuration in a separately controlled project.
 
 ## Guides
 
 - [docs/gitlab-setup.md](docs/gitlab-setup.md) — mirror DPM into your own GitLab and pull updates
+- [docs/install.md](docs/install.md) — install DPM in GitLab without internet access
+- [docs/pilot.md](docs/pilot.md) — plan a pilot
 - [docs/steward-guide.md](docs/steward-guide.md) — set up a business-domain manifest repository
 
-## Create a new manifest
+## Create a new contract
 
 ```bash
-product=examples/my_domain/my_product
-mkdir -p "$product"
-for template in templates/*-template.*; do
-  name=${template##*/}
-  cp "$template" "$product/${name/-template/}"
-done
+cd my-contracts        # your own Git repository
+dpm init               # dpm.yaml, dpm-policy.yaml, consumers.yml
+dpm init warehouse/stock --team warehouse --email stock@example.com
+dpm check
 ```
 
-Fill the placeholders and owner details in the six copied files, then run `dpm validate examples/my_domain/my_product/manifest.yaml`. For per-directory review, add a `CODEOWNERS` file beside the manifest and replace the [template’s](templates/CODEOWNERS) example team with the actual reviewer. Configure required approvals on your Git host. See the [getting-started guide](docs/getting-started.md) for the required values.
+Existing files are never overwritten. Continue with the [getting-started guide](docs/getting-started.md).
 
-## DPM vs data contracts (ODCS)
+## AI agents
 
-A "data contract" — as captured by the [Open Data Contract Standard (ODCS)](https://github.com/bitol-io/open-data-contract-standard) — describes the interface between a producer and its consumers. DPM versions the schema, declared business semantics, SLA, ownership and related product documentation. The configured release checks evaluate version changes and supported governance rules in CI. Operational adoption and retirement are decisions for the participating teams.
+A contract can carry [Agent Skills](https://agentskills.io): instructions that belong to an exact version of the data. DPM checks that the fields and files they use still exist. `dpm context` puts the schema, meaning, limitations and runbook into one file for any model, including one inside a closed network. See [Skills and context for AI agents](docs/skills.md).
 
-| Concept | ODCS | DPM |
+## DPM and ODCS
+
+The [Open Data Contract Standard (ODCS)](https://github.com/bitol-io/open-data-contract-standard) describes a contract in one YAML format. DPM checks how contracts change and who is affected. The two work together: DPM [exports ODCS 3.2.0 and accepts ODCS schemas](docs/odcs.md).
+
+| Question | ODCS 3.2 describes | DPM adds |
 |---------|------|-----|
-| Schema | `schema` | `schema.avsc` (Avro) |
-| SLA | `slaProperties` | `sla.yml` |
-| Ownership | `team` / roles | `metadata.owner` + `CODEOWNERS` |
-| Versioning | `version` | `manifest_version` (SemVer) + breaking-change detection |
-| Business semantics | — | `semantics.yml` |
-| Physical layout | — | `physical_layout.yml` |
-| Operational runbook | — | `runbook.md` |
-| Canonical / enterprise model conformance | — | `conforms_to` + `dpm validate-conformance` |
+| Structure | `schema` with logical and physical types | Avro reader/writer checks in both directions |
+| Meaning | `businessName`, `synonyms`, `context` | Declared unit, scale and time basis, compared between versions |
+| Shared model | Links to definitions | `conforms_to` checked against a canonical model |
+| Service level | `slaProperties` | Refusal of a weakened promise inside a major version |
+| Versions | `version` | The required version, computed from the published history |
+| Consumers | — | Registered consumers pinned to exact versions |
+| Operations | Support channels | Runbook, physical layout and agent skills, checked against the schema |
+| Storage | `servers`, `physicalName`, partitioning | Whether an Iceberg table can follow the change |
+
+ODCS also covers things DPM does not: data quality rules, prices, roles and connection details. This table compares the format itself with the DPM tool; other ODCS tools have checks of their own.
 
 ## License
 

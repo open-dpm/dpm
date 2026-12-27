@@ -21,7 +21,12 @@
     },
     {
       "name": "price",
-      "type": "double",
+      "type": {
+        "type": "bytes",
+        "logicalType": "decimal",
+        "precision": 18,
+        "scale": 2
+      },
       "doc": "List price in the product currency"
     },
     {

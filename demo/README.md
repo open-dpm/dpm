@@ -8,8 +8,6 @@ PYTHONPATH=src python3 demo/run_orders.py /tmp/orders-demo-1
 
 Choose a new output directory for each run. Open `index.html` for the decisions and the actual amounts read by reporting and customer service. Each case starts from the same published `orders/orders@1.0.0` with both consumers pinned to it. Each directory contains the binary Avro fixtures, DPM JSON, consumer observations and a Git bundle with the exact commits and release tags. A failed demonstration assertion makes the process exit unsuccessfully. An expected DPM refusal is a successful demonstration only when its required findings and the consumer results match.
 
-The dedicated [local GitLab project](http://localhost:8929/kruma/dpm-orders-showcase) runs the same program against the installed DPM wheel. Its pipeline checks four disposable Git histories inside one job. The job artifacts include the run commit and pipeline links. The native GitLab gate and automatic publisher were exercised separately in [the integration project](http://localhost:8929/kruma/dpm-client-v4).
-
 These fixtures describe the intended result of a v2 transition:
 
 | Registered demo consumer | Exact contract |

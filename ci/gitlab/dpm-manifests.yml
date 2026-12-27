@@ -23,7 +23,7 @@ default:
   before_script: []
   after_script: []
 
-dpm:check-release:
+dpm:release-check:
   tags: ["__DPM_PREVIEW_RUNNER_TAG__"]
   stage: validate
   script:

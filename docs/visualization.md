@@ -1,5 +1,7 @@
 # Visualizing the conformance graph
 
+[Русская версия](ru/visualization.md)
+
 `dpm graph` renders how data products relate to the canonical Enterprise Data
 Model: which product **conforms to** which canonical entity, and under which
 field renames. It reads the same manifests git already holds — the picture is a
@@ -14,19 +16,19 @@ projection of the source of truth, never a second copy you edit.
 
 ```bash
 # Mermaid (default) — paste into any Markdown that renders Mermaid (GitLab, GitHub)
-dpm graph --base-path examples --registry-path examples/canonical
+dpm graph --contracts examples --models examples/canonical
 
 # JSON — a machine-readable model for a custom viewer
-dpm graph --base-path examples --registry-path examples/canonical --format json
+dpm graph --contracts examples --models examples/canonical --format json
 
 # Write to a file
-dpm graph --base-path examples --registry-path examples/canonical --output graph.mmd
+dpm graph --contracts examples --models examples/canonical --output graph.mmd
 ```
 
-- `--base-path` — the catalogue to scan directly, at any depth (default `.`).
+- `--contracts` — the contracts to scan, at any depth (default: from `dpm.yaml`).
   There is no automatic `examples/` fallback. Canonical entity manifests
   found here are **not** drawn as products.
-- `--registry-path` — the canonical registry, indexed by declared name and major,
+- `--models` — the canonical registry, indexed by declared name and major,
   with no required directory layout. Optional:
   without it, entities are inferred from what products reference and every
   entity node is shown as *unresolved*. With it, entity nodes carry their
@@ -55,7 +57,7 @@ Edges are labelled with the attribute rename (`canonical→physical`), or
 The bundled examples model a small online store — `customers`, `loyalty`,
 `orders`, `catalog`, `payments`, `partners` and `marketing` domains, several of
 which publish the *same* canonical entity. Running
-`dpm graph --base-path examples --registry-path examples/canonical` produces:
+`dpm graph --contracts examples --models examples/canonical` produces:
 
 ```mermaid
 graph LR
@@ -128,7 +130,8 @@ declared but has **no conformer yet**; and `marketing/campaigns` sits
      "mandatory": ["..."], "optional": ["..."]}
   ],
   "products": [
-    {"name": "namespace/name", "namespace": "...", "manifest": "path/to/manifest.yaml"}
+    {"name": "namespace/name", "namespace": "...", "manifest": "path/to/manifest.yaml",
+     "owner": {"team": "...", "email": "..."}}
   ],
   "edges": [
     {"product": "path/to/manifest.yaml", "entity": "name@major", "rename": {"canonical": "physical"}}

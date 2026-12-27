@@ -1,0 +1,14 @@
+{
+  "type": "record",
+  "name": "{EntityName}",
+  "namespace": "{namespace}.{entity}",
+  "doc": "TODO: what one record represents",
+  "fields": [
+    {"name": "id", "type": "string", "doc": "Unique identifier"},
+    {
+      "name": "created_at",
+      "type": {"type": "long", "logicalType": "timestamp-millis"},
+      "doc": "When the event happened, UTC"
+    }
+  ]
+}

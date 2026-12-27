@@ -1,0 +1,61 @@
+spec_version: "1.0.0"
+
+# MAJOR: incompatible change; create a separate v2 directory and keep this one.
+# MINOR: compatible addition, such as a nullable field with a default.
+# PATCH: description, ownership or operational files.
+# `dpm release-check` reports the minimum version a change needs.
+manifest_version: "1.0.0"
+
+status: "active"  # draft | active | deprecated
+
+metadata:
+  name: "{entity}"
+  namespace: "{namespace}"
+  display_name: "TODO: name for people"
+  description: "TODO: what the data represents, where it comes from and how it is used."
+  # transactional_data | master_data | reference_data | analytical_data
+  data_category: "transactional_data"
+  pii: false  # true when any schema field is marked "pii": true
+  owner:
+    team: "{team}"
+    email: "{email}"
+  # Products tagged critical or tier-1 also need an on_call link and consumers.
+  tags: ["{namespace}"]
+  # The canonical models this product follows, with its own field names:
+  # conforms_to:
+  #   - entity: "order@1"
+  #     rename: {created_at: "placed_at"}
+
+schema:
+  file: "./schema.avsc"
+  format: "avro"  # or odcs; supported types: docs/avro.md; use decimal for money
+
+semantics:
+  file: "./semantics.yml"
+
+sla:
+  file: "./sla.yml"
+
+physical_layout:
+  file: "./physical_layout.yml"
+
+runbook:
+  file: "./runbook.md"
+
+# Instructions for AI agents that use this data (docs/skills.md):
+# skills:
+#   - file: "./skills/daily-revenue/SKILL.md"
+
+lineage:
+  upstream:
+    - system: "TODO: source system"
+  downstream: []
+
+changelog:
+  - version: "1.0.0"
+    date: "{date}"
+    author: "{email}"
+    changes:
+      - type: "initial"
+        description: "First version"
+    breaking: false

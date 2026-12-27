@@ -1,0 +1,14 @@
+{
+  "type": "record",
+  "name": "{EntityName}",
+  "namespace": "{namespace}.{entity}",
+  "doc": "TODO: attributes every product must carry",
+  "fields": [
+    {"name": "id", "type": "string", "doc": "Unique identifier"},
+    {
+      "name": "created_at",
+      "type": {"type": "long", "logicalType": "timestamp-millis"},
+      "doc": "When the entity appeared, UTC"
+    }
+  ]
+}

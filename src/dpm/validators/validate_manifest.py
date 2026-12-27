@@ -1,65 +1,18 @@
-#!/usr/bin/env python3
-"""
-Validate manifest YAML syntax and required fields.
+"""Structure of a manifest and the files it refers to."""
 
-This script performs basic validation of data manifests:
-- YAML syntax correctness
-- Presence of required manifest.yaml sections
-- Correct version format (spec_version, manifest_version)
-- Validity of the metadata, owner and lineage structures
-- Correctness of file references (schema.avsc, semantics.yml, sla.yml)
-
-Does not perform:
-- Breaking-change detection (see detect_breaking_changes.py)
-- Governance checks (see validate_governance.py)
-
-Exit codes:
-    0 - All manifests are valid
-    1 - Validation errors found
-
-Usage:
-    # Validate a single manifest
-    python validate_manifest.py examples/sales/orders/manifest.yaml
-
-    # Validate all manifests under examples/
-    python validate_manifest.py --all --base-path examples
-
-    # Validate manifests in a specific domain
-    python validate_manifest.py --domain sales
-
-Examples:
-    python validate_manifest.py examples/sales/orders/manifest.yaml
-    python validate_manifest.py --all --base-path examples --json-output validation_report.json
-"""
-
-import argparse
-import json
-import logging
 import re
-import sys
 from pathlib import Path
 
-import yaml
-
 from dpm.lib.inputs import (
-    InputError,
     check_manifest_shape,
-    run_checked,
     schema_fields,
 )
 from dpm.manifest_loader import (
     REMOVED_QUALITY_RULES_MESSAGE,
     ManifestLoader,
 )
-from dpm.selection import add_source_arguments, loader_from_args, snapshot_binding
 from dpm.semantics import parse as parse_semantics
 from dpm.sources import LocalSource
-
-logging.basicConfig(
-    level=logging.INFO,
-    format="%(levelname)s: %(message)s",
-)
-logger = logging.getLogger(__name__)
 
 SNAKE_CASE_RE = re.compile(r"^[a-z][a-z0-9]*(_[a-z0-9]+)*$")
 VALID_STATUSES = {"draft", "active", "deprecated", "retired"}
@@ -91,25 +44,6 @@ SEMVER_PATTERN = re.compile(
     r"(-[a-zA-Z0-9]+(\.[a-zA-Z0-9]+)*)?"
     r"(\+[a-zA-Z0-9]+(\.[a-zA-Z0-9]+)*)?$"
 )
-
-
-def validate_yaml_syntax(file_path: Path) -> list[str]:
-    """Validate YAML syntax.
-
-    Args:
-        file_path: Path to the manifest YAML file.
-
-    Returns:
-        List of error strings.  Empty if the file is valid YAML.
-    """
-    errors: list[str] = []
-    try:
-        yaml.safe_load(LocalSource().text(file_path))
-    except yaml.YAMLError as e:
-        errors.append(f"YAML syntax error: {e}")
-    except (OSError, UnicodeError, InputError) as e:
-        errors.append(f"Error reading file: {e}")
-    return errors
 
 
 def validate_semantics_file(file_path: Path, loader: ManifestLoader | None = None, fields: dict | None = None) -> list[str]:
@@ -224,7 +158,7 @@ def validate_required_fields(file_path: Path, manifest: dict | None = None, load
         # Validate that the referenced file exists
         schema_file_ref = schema.get("file", "")
         schema_file_path = loader.resource(file_path, schema_file_ref)
-        avro_schema = loader.load_avro_schema(schema_file_path)
+        avro_schema = loader.load_schema(manifest, file_path)
         for required in ("type", "name", "fields"):
             if required not in avro_schema:
                 errors.append(f"Avro schema missing '{required}' field")
@@ -346,7 +280,7 @@ def validate_naming_conventions(file_path: Path, manifest: dict | None = None, l
     if "file" in schema:
         schema_file_ref = schema.get("file", "")
         schema_file_path = loader.resource(file_path, schema_file_ref)
-        avro_schema = loader.load_avro_schema(schema_file_path)
+        avro_schema = loader.load_schema(manifest, file_path)
         if "type" not in avro_schema or "fields" not in avro_schema:
             # validate_required_fields already reports missing header values.
             # There is no field traversal to perform until they are supplied.
@@ -430,128 +364,8 @@ def validate_manifest(file_path: Path, loader: ManifestLoader | None = None) -> 
 
     loader = loader or ManifestLoader()
     manifest = loader.load_manifest(file_path)
-    if manifest.get("schema", {}).get("format", "avro") != "avro":
-        from dpm.lib.inputs import UnsupportedInput
-        raise UnsupportedInput(loader.source.label(file_path), "avro_profile", "only Avro schemas are supported by this check")
-
     all_errors.extend(validate_required_fields(file_path, manifest, loader))
     all_errors.extend(validate_naming_conventions(file_path, manifest, loader))
     all_errors.extend(validate_version_format(file_path, manifest))
 
     return all_errors
-
-
-def main(argv=None):
-    parser = argparse.ArgumentParser(description="Validate data manifests")
-    parser.add_argument(
-        "path",
-        nargs="?",
-        help="Path to manifest.yaml file",
-    )
-    parser.add_argument(
-        "--all",
-        action="store_true",
-        help="Validate all manifests in examples directory",
-    )
-    parser.add_argument(
-        "--base-path",
-        default=".",
-        help="Base path for manifests directory",
-    )
-    parser.add_argument(
-        "--verbose", "-v",
-        action="store_true",
-        help="Enable verbose (DEBUG) logging",
-    )
-    parser.add_argument(
-        "--quiet", "-q",
-        action="store_true",
-        help="Suppress INFO messages, show only errors",
-    )
-    parser.add_argument(
-        "--json-output",
-        type=str,
-        metavar="FILE",
-        help="Write validation report as JSON to FILE",
-    )
-
-    add_source_arguments(parser)
-    args = parser.parse_args(argv)
-    run_checked(lambda: _run(args, parser), args.json_output)
-
-
-def _run(args, parser):
-
-    if args.verbose:
-        logging.getLogger().setLevel(logging.DEBUG)
-    elif args.quiet:
-        logging.getLogger().setLevel(logging.ERROR)
-
-    loader = loader_from_args(args)
-    
-    if args.all:
-        manifests = loader.find_all_manifests()
-        if not manifests:
-            raise InputError(loader.source.label(loader.base_path), "discover", "no manifests found under selected catalogue roots")
-    elif args.path:
-        manifests = [Path(args.path)]
-    else:
-        raise InputError("manifest selection", "selection", "provide a manifest path or --all")
-    
-    total_errors = 0
-    results_list: list[dict] = []
-
-    for manifest_path in manifests:
-        logger.info("Validating: %s", manifest_path)
-        try:
-            errors = validate_manifest(manifest_path, loader)
-            status = "failed" if errors else "passed"
-        except InputError as input_error:
-            errors = [str(input_error)]
-            status = input_error.status
-
-        result_entry = {
-            "file": str(manifest_path),
-            "valid": len(errors) == 0,
-            "status": status,
-            "errors": errors,
-        }
-        results_list.append(result_entry)
-
-        if errors:
-            logger.error("%d error(s) found:", len(errors))
-            for error in errors:
-                logger.error("  %s", error)
-            total_errors += len(errors)
-        else:
-            logger.info("Valid")
-
-    print(f"\n{'=' * 40}")
-    print(f"Validated {len(manifests)} manifest(s)")
-
-    if total_errors > 0:
-        print(f"Total errors: {total_errors}")
-
-    else:
-        print("All manifests are valid")
-
-    if args.json_output:
-        report = {
-            "status": ("cannot_validate" if any(r["status"] == "cannot_validate" for r in results_list)
-                       else "unsupported" if any(r["status"] == "unsupported" for r in results_list)
-                       else "failed" if total_errors else "passed"),
-            "total_files": len(manifests),
-            "total_errors": total_errors,
-            "results": results_list,
-        }
-        if snapshot_binding(loader):
-            report["snapshot"] = snapshot_binding(loader)
-        with open(args.json_output, "w", encoding="utf-8") as f:
-            json.dump(report, f, indent=2, ensure_ascii=False)
-        print(f"JSON report written to {args.json_output}")
-
-    sys.exit(1 if total_errors > 0 else 0)
-
-
-if __name__ == "__main__":
-    main()

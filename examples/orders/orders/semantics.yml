@@ -1,4 +1,7 @@
-version: "1.0"
+version: "1.1"
+
+measurements:
+  total_amount: {unit: currency, currency_field: currency, scale: "1"}
 
 business_terms:
   - name: "order"

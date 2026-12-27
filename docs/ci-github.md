@@ -1,8 +1,10 @@
 # GitHub Actions
 
+[Русская версия](ru/ci-github.md)
+
 The public DPM repository runs Ruff, Mypy and the test suite on pull requests and on pushes to `main`. The test matrix covers Python 3.11, 3.12, 3.13 and 3.14. See the [CI workflow](../.github/workflows/ci.yml).
 
-Publishing a stable GitHub Release triggers CI again. After it passes, the [image workflow](../.github/workflows/release-image.yml) checks the tag against the package version and source commit, publishes the versioned image to GHCR, and updates `latest` for the current release.
+Publishing a stable GitHub Release triggers CI again. After it passes, the [image workflow](../.github/workflows/release-image.yml) checks the tag against the package version and source commit, publishes the `amd64` and `arm64` image to GHCR, and updates `latest` for the current release.
 
 The distribution job checks Python 3.11 and 3.14 (latest available patch). It builds
 with the minimum declared backend, then builds an isolated sdist and a wheel from
@@ -12,10 +14,10 @@ smokes outside the checkout, without dev or build dependencies.
 The runtime includes the pinned Avro engine. Installed probes perform binary
 reader/writer decoding with a new default and refuse invalid defaults and unknown
 logical types; [the supported profile](avro.md) describes the implementation limits.
-Installed snapshot checks use a real Git repository with an arbitrary catalogue
-layout and schema filename, then delete its working files. They run the change
-producer, five snapshot commands and three bound-report consumers from another
-directory.
+Installed commands then work from another directory on a real bare remote with an
+arbitrary layout and schema filename: `init`, `check`, `publish`, a separate major, a
+consumer migration, and refusals of a weaker SLA and a changed unit. The last decision
+runs after the working files are deleted.
 
 To repeat locally with either Python version, create a dedicated temporary venv:
 
@@ -40,6 +42,6 @@ unchanged. Constraints use simple exact pins; markers, extras and URLs are rejec
 After checking out your contract repository, add these job steps to install the released CLI and validate the `manifests/` directory. This example checks the manifest files. Protected contract publication is available through the [self-managed GitLab integration](ci-gitlab.md).
 
 ```yaml
-- run: pip install "dpm @ git+https://github.com/open-dpm/dpm.git@v0.3.1"
-- run: dpm validate --all --base-path manifests
+- run: pip install "dpm @ git+https://github.com/open-dpm/dpm.git@v0.4.0"
+- run: dpm check --contracts manifests
 ```

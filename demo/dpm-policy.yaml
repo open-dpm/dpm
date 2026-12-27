@@ -1,0 +1,13 @@
+# Company release requirements for the orders demo.
+# Copy to dpm-policy.yaml in the root of a contracts repository.
+version: "1.0"
+id: orders-demo-v1
+products:
+  orders/orders:
+    entity: order@1
+    # Names are canonical attributes of order@1, before conforms_to renames.
+    measurements:
+      total_amount:
+        unit: currency
+        scale: "1"
+        currency_field: currency

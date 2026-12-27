@@ -96,8 +96,7 @@ class History:
         base, head = git(repo, "rev-parse", "main"), commit(repo, title)
         before = git(self.remote, "show-ref")
         changes = ChangeSet(repo, base, head, "contracts", "models")
-        report = ReleaseDecision(changes, published_repo=repo,
-                                 consumer_registry="consumers.yml", full=True).evaluate()
+        report = ReleaseDecision(changes, ReleaseHistory(repo), "consumers.yml").evaluate()
         if output:
             output.mkdir()
             json_file(output / "dpm.json", report)
@@ -128,6 +127,7 @@ def baseline(temp):
     shutil.copytree(DEMO.parent / "examples/canonical/order/v1", source / "models/order/v1")
     (source / "contracts").mkdir()
     (source / "contracts/.keep").touch()
+    shutil.copyfile(DEMO / "dpm-policy.yaml", source / "dpm-policy.yaml")
     yaml_file(source / "consumers.yml", {"version": "1.0", "consumers": []})
     anchor = commit(source, "Bootstrap orders demo")
     context = hashlib.sha256(b"orders demo local publication context v1").hexdigest()

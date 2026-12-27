@@ -1,10 +1,7 @@
 """Real two-commit fixtures for common discovery, resources and identities."""
 
 import json
-import os
 import shutil
-import subprocess
-import sys
 from pathlib import Path
 
 import pytest
@@ -14,7 +11,6 @@ from dpm.comparison import ChangeSet
 from dpm.lib.inputs import InputError
 from dpm.manifest_loader import ManifestLoader
 from dpm.sources import GitSource, LocalSource
-from dpm.validators.detect_breaking_changes import detect_changeset
 
 
 def product(root, directory="contracts/deep/orders", *, namespace="sales", name="orders",
@@ -39,18 +35,6 @@ def commit(git, message):
     return git("rev-parse", "HEAD")
 
 
-def report_for(comparison):
-    changes = detect_changeset(comparison)
-    return {"status": "failed" if any(c.change_type == "breaking" for c in changes) else "passed",
-            "comparison": comparison.binding, "changes": [c.model_dump() for c in changes]}
-
-
-def cli(repo_root, directory, args, module="dpm.cli"):
-    return subprocess.run([sys.executable, "-m", module, *args], cwd=directory,
-                          env=dict(os.environ, PYTHONPATH=str(repo_root / "src")),
-                          capture_output=True, text=True)
-
-
 def test_unusual_layout_and_deleted_worktree_are_immutable(git_repo, repo_root):
     root, git = git_repo
     path = product(root)
@@ -61,15 +45,8 @@ def test_unusual_layout_and_deleted_worktree_are_immutable(git_repo, repo_root):
     shutil.rmtree(root / "contracts")
     comparison = ChangeSet(root, base, head, "contracts")
     assert comparison.changed[0].resource_changes == ["schema"]
-    changes = detect_changeset(comparison)
-    assert any(c.field == "id" and c.change_type == "breaking" for c in changes)
-    result = cli(repo_root, root, ["breaking-changes", "--base-ref", base, "--head-ref", head,
-                                 "--base-path", "contracts", "--output", "result.json"])
-    assert result.returncode == 1, result.stderr
-    data = json.loads((root / "result.json").read_text())
-    assert data["status"] == "failed"
-    assert data["comparison"]["head_commit"] == head
-    assert data["changes"][0]["branch_id"]["product"] == "sales/orders"
+    assert comparison.binding["head_commit"] == head
+    assert comparison.changed[0].branch.product == "sales/orders"
 
 
 def test_pin_and_loader_cache_do_not_follow_ref_or_worktree(git_repo):
@@ -106,7 +83,6 @@ def test_move_matches_identity_and_keeps_resource_paths(git_repo):
     assert entry.status == "moved"
     assert entry.old.path != entry.new.path
     assert entry.branch.product == "sales/orders"
-    assert all(c.change_type == "patch" for c in detect_changeset(change_set))
 
 
 def test_identity_change_is_removal_and_addition(git_repo):
@@ -129,9 +105,7 @@ def test_namespaces_and_majors_are_not_merged(git_repo):
     head = commit(git, "three branches")
     comparison = ChangeSet(root, base, head, "contracts")
     assert len(comparison.changed) == 3
-    matched = comparison.match_changes(report_for(comparison))
-    assert len(matched) == 3
-    assert {(key.product, key.major) for key in matched} == {("a/orders", 1), ("a/orders", 2), ("b/orders", 1)}
+    assert {(entry.branch.product, entry.branch.major) for entry in comparison.changed} == {("a/orders", 1), ("a/orders", 2), ("b/orders", 1)}
 
 
 @pytest.mark.parametrize("other_version", ["1.0.0", "1.2.0"])
@@ -237,43 +211,8 @@ def test_whole_catalogue_removal_is_visible(git_repo):
     head = commit(git, "remove catalogue")
     comparison = ChangeSet(root, base, head, "contracts")
     assert comparison.changed[0].status == "removed"
-    assert detect_changeset(comparison)[0].change_type == "breaking"
     with pytest.raises(InputError, match="absent from both"):
         ChangeSet(root, head, head, "contracts")
-
-
-def test_registry_change_keeps_unchanged_product_dependents(git_repo):
-    root, git = git_repo
-    path = product(root)
-    document = yaml.safe_load(path.read_text())
-    document["metadata"]["conforms_to"] = [{"entity": "order@1"}]
-    path.write_text(yaml.safe_dump(document))
-    canonical = product(root, "models/anywhere/v1", namespace="canonical", name="order", kind="canonical_entity")
-    base = commit(git, "base")
-    schema = canonical.parent / "assets/order-v1.avsc"
-    schema.write_text('{"type":"record","name":"Order","fields":[]}')
-    head = commit(git, "canonical schema")
-    comparison = ChangeSet(root, base, head, "contracts", "models")
-    assert len(comparison.changed) == 1
-    assert comparison.affected_conformers() == [{"manifest": "sales/orders", "major": 1, "entities": ["order@1"]}]
-
-
-def test_bound_reports_cannot_switch_commits_roots_or_identity(git_repo):
-    root, git = git_repo
-    base = git("rev-parse", "HEAD")
-    product(root)
-    head = commit(git, "product")
-    comparison = ChangeSet(root, base, head, "contracts")
-    report = report_for(comparison)
-    assert comparison.match_changes(report)
-    with pytest.raises(InputError, match="unbound"):
-        comparison.match_changes({"changes": []})
-    wrong = {**report, "comparison": {**report["comparison"], "head_commit": base}}
-    with pytest.raises(InputError, match="snapshot_binding"):
-        comparison.match_changes(wrong)
-    wrong = {**report, "changes": [{**report["changes"][0], "manifest": "another/orders"}]}
-    with pytest.raises(InputError, match="disagree"):
-        comparison.match_changes(wrong)
 
 
 def test_local_resource_cannot_hide_a_link_with_parent_component(tmp_path):
@@ -361,14 +300,3 @@ def test_local_discovery_root_and_direct_reader_reject_intermediate_link(tmp_pat
         source.manifest("shortcut/contracts/p/manifest.yaml")
     with pytest.raises(InputError, match="symlink"):
         LocalSource(tmp_path / "shortcut/contracts")
-
-
-def test_bound_report_rejects_rows_for_unchanged_branch(git_repo):
-    root, git = git_repo
-    product(root)
-    head = commit(git, "contract")
-    comparison = ChangeSet(root, head, head, "contracts")
-    branch = next(iter(comparison.head.contracts))
-    with pytest.raises(InputError, match="upstream change target"):
-        comparison.match_changes({"comparison": comparison.binding, "changes": [{
-            "manifest": branch.product, "branch_id": branch.to_dict(), "change_type": "patch"}]})

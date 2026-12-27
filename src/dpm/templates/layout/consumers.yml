@@ -1,0 +1,9 @@
+# Critical consumers and the exact published version each one reads.
+# The list may stay empty. Example of an entry:
+#   - id: reporting
+#     product: sales/orders
+#     version: 1.0.0
+#     team: analytics
+#     contact: analytics@example.com
+version: "1.0"
+consumers: []

@@ -1,0 +1,5 @@
+# Where DPM finds the files of this repository.
+version: "1.0"
+contracts: contracts
+models: models
+consumers: consumers.yml
