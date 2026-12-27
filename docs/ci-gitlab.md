@@ -1,8 +1,36 @@
 # Check and publish data contracts in GitLab
 
+There are two ways to run DPM in GitLab:
+
+| | Docker jobs | [Protected gate](#protected-gate-on-the-server) |
+| --- | --- | --- |
+| Needs | A runner and an image registry | Root access to the GitLab server, two dedicated runners |
+| Blocks an incompatible merge request | Yes, when GitLab requires a successful pipeline | Yes, on the server at the moment of merge |
+| Can be bypassed by | A project Maintainer | The server administrator |
+
+Start with Docker jobs. Add the gate when Maintainers must not be able to bypass the check.
+
+## Docker jobs
+
+[`ci/gitlab/docker.yml`](../ci/gitlab/docker.yml) defines three jobs: `dpm:release-check` for merge requests, `dpm:publish` for the default branch, and `dpm:init`, which is run once by hand. The check merges the branch with the current target first, so it judges the result of the merge.
+
+1. Push the DPM image to your registry. [`scripts/build_offline_kit.sh`](../scripts/build_offline_kit.sh) builds it for `amd64` and `arm64` together with the source and checksums, for networks without internet access.
+2. Put the file into a separate project as `dpm.yml` and set `DPM_IMAGE`. Only the platform team should be able to change this project.
+3. Create the layout in the contracts project with `dpm init` and push it to the default branch.
+4. In the contracts project, set the CI/CD configuration file to `dpm.yml@platform/dpm-checks:main`. Require a successful pipeline and semi-linear history, so that an outdated branch is checked again.
+5. Protect the default branch, the `dpm-published` branch and the `dpm/*` tags. Only Maintainers may push the last two.
+6. Create a project access token with the Maintainer role and the `write_repository` scope. Store it as the masked, protected variable `DPM_PUBLISH_TOKEN`.
+7. Run the manual job `dpm:init` on the default branch, then retry `dpm:publish`.
+
+To verify the setup, rename a field in a published contract and open a merge request. It must fail. A Russian [installation guide](ru/install.md) and [pilot plan](ru/pilot.md) are available.
+
+The scripts of these jobs are tested with GitLab variables against a local Git remote. They have not yet been run on a live GitLab server.
+
+## Protected gate on the server
+
 A domain team edits the current contract in Git. GitLab shows whether the change can ship and, for supported changes, which version it needs. The platform team sets up the checks once per repository. [Who does what](roles.md)
 
-## Propose a change
+### Propose a change
 
 1. Edit the contract in its working directory, for example `contracts/orders/v1/`. For a compatible change, confirm the suggested PATCH or MINOR version in the manifest. Past releases are already recorded in Git.
 2. Open a merge request (MR). The preview checks the schema, semantics, SLA, declared physical resources, canonical references and registered consumer versions. Editing only a referenced resource also triggers the check, including resources with custom filenames.
@@ -11,7 +39,7 @@ A domain team edits the current contract in Git. GitLab shows whether the change
 
 Until publication finishes, the next merge is blocked. After a transient failure, retry publication of the same commit. If the release inventory is incomplete or corrupt, the job stops and the platform operator investigates. For an incompatible change, keep v1 available and propose a separate v2 that meets the applicable canonical requirements.
 
-## Platform setup for the reference integration
+### Platform setup for the reference integration
 
 The protected workflow was tested on the reference installation. For a first evaluation, [run the standalone demo](../demo/README.md) on a fresh checkout. For a hosted pilot, the platform team must adapt and test the integration on its own GitLab instance. The [kit guide](../dev/gitlab-local/README.md) covers building the runtime. The settings below describe the reference setup. Site-specific installation, recovery and rollout procedures belong to the platform team.
 
@@ -25,7 +53,7 @@ The protected workflow was tested on the reference installation. For a first eva
 .gitlab-ci.yml@trusted/dpm-checks:<full-reviewed-commit-sha>
 ```
 
-## What has been tested
+### What has been tested
 
 The reference installation used self-managed GitLab CE and Runner 18.2.2 on ARM64, with Git over HTTP and merges through the web interface. The local tests covered permissions, authenticated actor identity, the fresh merge check, atomic rollback, restart and retry. Live SSH, migration of archived releases and production rollout require separate validation. The protected merge and publication integration described here is available for GitLab. GitHub and Bitbucket would each need their own adapter.
 

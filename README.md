@@ -182,14 +182,16 @@ The `quality_rules` section is no longer supported. Remove it and delete its rul
 
 ## CI integration
 
-- **GitLab CI** (recommended for corporate/self-hosted): see [docs/ci-gitlab.md](docs/ci-gitlab.md)
+- **GitLab CI** (recommended for corporate/self-hosted): ready Docker jobs, no changes on the GitLab server; see [docs/ci-gitlab.md](docs/ci-gitlab.md)
 - **GitHub Actions** (public repo): see [docs/ci-github.md](docs/ci-github.md)
 
-For protected GitLab publication, the platform team installs the gate and pins the reviewed CI configuration in a separately controlled project.
+When project Maintainers must not be able to bypass the check, the platform team installs the server-side gate and pins the reviewed CI configuration in a separately controlled project.
 
 ## Guides
 
 - [docs/gitlab-setup.md](docs/gitlab-setup.md) — mirror DPM into your own GitLab and pull updates
+- [docs/ru/install.md](docs/ru/install.md) — install DPM without internet access (Russian)
+- [docs/ru/pilot.md](docs/ru/pilot.md) — plan a pilot (Russian)
 - [docs/steward-guide.md](docs/steward-guide.md) — set up a business-domain manifest repository
 
 ## Create a new contract

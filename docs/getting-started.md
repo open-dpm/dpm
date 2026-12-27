@@ -5,7 +5,7 @@
 You need Git and Python 3.11 or newer. From a terminal, download the release and install it in a virtual environment. Keep the repository open for the examples below.
 
 ```bash
-git clone --branch v0.3.1 https://github.com/open-dpm/dpm.git
+git clone --branch v0.4.0 https://github.com/open-dpm/dpm.git
 cd dpm
 python3 -m venv .venv
 source .venv/bin/activate
@@ -79,7 +79,7 @@ dpm publish --push          # records stock 1.0.0 as a release tag
 
 Critical consumers can now register the exact version in `consumers.yml`. Registration is optional: without it, versions are released with a warning. From here on, `release-check` names the consumers a change affects and the version it needs. An incompatible change goes into a separate `v2/` directory while `v1/` stays available. See the [release rules](release-policy.md).
 
-Let CI run `release-check` on merge requests and `publish --push` on `main`, and allow only that job to push `dpm-published` and `dpm/releases/*` tags. For a server-side guarantee, see the [GitLab integration guide](ci-gitlab.md).
+Let CI run `release-check` on merge requests and `publish --push` on `main`, and allow only that job to push `dpm-published` and `dpm/releases/*` tags. A ready [GitLab configuration](ci-gitlab.md#docker-jobs) does this.
 
 ## Conform to a canonical model (EDM)
 

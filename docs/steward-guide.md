@@ -1,6 +1,6 @@
 # Data steward guide
 
-Set up a GitLab repository for a business domain such as `warehouse`. The domain team maintains the contract files. The platform team connects the repository to the protected merge gate and publisher described in [Step 3](#step-3-connect-our-checks-cicd).
+Set up a GitLab repository for a business domain such as `warehouse`. The domain team maintains the contract files. The platform team connects the repository to the checks and the publishing job described in [Step 3](#step-3-connect-our-checks-cicd).
 
 Replace `gitlab.example.com` with your GitLab host and the `data` group with your own.
 
@@ -40,11 +40,11 @@ Run `dpm init warehouse/shipments …` for the next contract.
 
 ## Step 3. Connect our checks (CI/CD)
 
-Ask the platform team to configure the domain repository with its catalogue and registry roots, a protected CI configuration, separate preview and publisher runners, and the server-side merge gate. See the [GitLab integration guide](ci-gitlab.md).
+Ask the platform team to connect the domain repository to the DPM jobs as described in the [GitLab guide](ci-gitlab.md#docker-jobs).
 
 ## Step 4. Verify the project configuration
 
-The platform team verifies protection for the target branch, publication checkpoint and release tags. The MR preview reports the decision for the proposed commit. The gate checks the merge candidate against the current target before accepting it.
+The platform team verifies protection for the target branch, publication checkpoint and release tags. The merge request job reports the decision for the result of the merge. A renamed field in a published contract must make it fail.
 
 ## Step 5. Propose a contract change
 

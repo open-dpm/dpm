@@ -1,0 +1,74 @@
+# DPM checks for a contracts repository, on ordinary Docker or Kubernetes runners.
+# Setup: docs/ci-gitlab.md. Nothing is installed on the GitLab server.
+#
+# Keep this file in a separate project and select it in the contracts project:
+# Settings > CI/CD > General pipelines > CI/CD configuration file:
+#   dpm.yml@platform/dpm-checks:main
+# Then a merge request cannot change its own check.
+
+variables:
+  DPM_IMAGE: "registry.example.com/platform/dpm:0.4.0"  # your registry
+  GIT_DEPTH: "0"
+
+workflow:
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "merge_request_event" && $CI_MERGE_REQUEST_TARGET_BRANCH_NAME == $CI_DEFAULT_BRANCH'
+    - if: '$CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH && $CI_PIPELINE_SOURCE =~ /^(push|web)$/'
+
+stages: [check, publish]
+
+.dpm:
+  image: "$DPM_IMAGE"
+  timeout: 10 minutes
+  before_script:
+    # A private certificate authority configured in the runner.
+    - if [ -n "${CI_SERVER_TLS_CA_FILE:-}" ]; then export GIT_SSL_CAINFO="$CI_SERVER_TLS_CA_FILE"; fi
+  artifacts:
+    when: always
+    paths: [dpm-check.json, dpm-report.json]
+    expire_in: 4 weeks
+
+dpm:release-check:
+  extends: .dpm
+  stage: check
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
+  script:
+    # Check what main would contain after the merge, not only the author's branch.
+    - |
+      candidate="$(cd "$(mktemp -d)" && pwd -P)"
+      git -c init.defaultBranch=main clone -q --shared --no-checkout "$CI_PROJECT_DIR" "$candidate"
+      git -C "$candidate" fetch -q "$CI_REPOSITORY_URL" "+refs/heads/$CI_DEFAULT_BRANCH:refs/remotes/origin/$CI_DEFAULT_BRANCH"
+      git -C "$candidate" checkout -q --detach "refs/remotes/origin/$CI_DEFAULT_BRANCH"
+      git -C "$candidate" -c user.name=DPM -c user.email=dpm@localhost merge -q --no-edit "$CI_COMMIT_SHA"
+    - |
+      result=0
+      dpm check --repo-path "$candidate" --output dpm-check.json || result=1
+      dpm release-check --repo-path "$candidate" --base-ref "origin/$CI_DEFAULT_BRANCH" --target "$CI_DEFAULT_BRANCH" --remote "$CI_REPOSITORY_URL" --output dpm-report.json || result=1
+      exit "$result"
+
+.dpm-publish:
+  extends: .dpm
+  stage: publish
+  resource_group: dpm-publication
+  script:
+    # DPM_PUBLISH_TOKEN: a project access token, Maintainer, write_repository,
+    # stored as a masked and protected CI/CD variable.
+    - |
+      if [ -z "${DPM_PUBLISH_TOKEN:-}" ]; then echo "Add the protected CI/CD variable DPM_PUBLISH_TOKEN"; exit 1; fi
+      dpm publish $DPM_PUBLISH_MODE --push --target "$CI_DEFAULT_BRANCH" --remote "$CI_SERVER_PROTOCOL://dpm:$DPM_PUBLISH_TOKEN@${CI_PROJECT_URL#*://}.git" --output dpm-report.json
+
+dpm:publish:
+  extends: .dpm-publish
+  variables: {DPM_PUBLISH_MODE: ""}
+  rules:
+    - if: '$CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH'
+
+# Run once by hand, after the first commit with dpm.yaml and consumers.yml.
+dpm:init:
+  extends: .dpm-publish
+  variables: {DPM_PUBLISH_MODE: "--init"}
+  rules:
+    - if: '$CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH'
+      when: manual
+      allow_failure: true
