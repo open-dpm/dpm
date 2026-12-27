@@ -1,5 +1,7 @@
 # Check and publish data contracts in GitLab
 
+[Русская версия](ru/ci-gitlab.md)
+
 There are two ways to run DPM in GitLab:
 
 | | Docker jobs | [Protected gate](#protected-gate-on-the-server) |
@@ -15,16 +17,16 @@ Start with Docker jobs. Add the gate when Maintainers must not be able to bypass
 [`ci/gitlab/docker.yml`](../ci/gitlab/docker.yml) defines three jobs: `dpm:release-check` for merge requests, `dpm:publish` for the default branch, and `dpm:init`, which is run once by hand. The check merges the branch with the current target first, so it judges the result of the merge.
 
 1. Push the DPM image to your registry. [`scripts/build_offline_kit.sh`](../scripts/build_offline_kit.sh) builds it for `amd64` and `arm64` together with the source and checksums, for networks without internet access.
-2. Put the file into a separate project as `dpm.yml` and set `DPM_IMAGE`. Only the platform team should be able to change this project.
-3. Create the layout in the contracts project with `dpm init` and push it to the default branch.
-4. In the contracts project, set the CI/CD configuration file to `dpm.yml@platform/dpm-checks:main`. Require a successful pipeline and semi-linear history, so that an outdated branch is checked again.
+2. Put the file into a separate project as `dpm.yml` and set `DPM_IMAGE`. Only the platform team should be able to change this project; everyone who opens merge requests needs to read it.
+3. In the empty contracts project, set the CI/CD configuration file to `dpm.yml@platform/dpm-checks:main`. Then create the layout with `dpm init` and push it to the default branch.
+4. Require a successful pipeline and semi-linear history, so that an outdated branch is checked again.
 5. Protect the default branch, the `dpm-published` branch and the `dpm/*` tags. Only Maintainers may push the last two.
 6. Create a project access token with the Maintainer role and the `write_repository` scope. Store it as the masked, protected variable `DPM_PUBLISH_TOKEN`.
-7. Run the manual job `dpm:init` on the default branch, then retry `dpm:publish`.
+7. Run the manual job `dpm:init` in the first pipeline, then retry `dpm:publish`.
 
-To verify the setup, rename a field in a published contract and open a merge request. It must fail. A Russian [installation guide](ru/install.md) and [pilot plan](ru/pilot.md) are available.
+To verify the setup, rename a field in a published contract and open a merge request. It must fail. See the [detailed installation guide](install.md) and the [pilot plan](pilot.md).
 
-The scripts of these jobs are tested with GitLab variables against a local Git remote. They have not yet been run on a live GitLab server.
+This procedure was completed on GitLab CE and Runner 18.2.2 (ARM64) with the Docker executor: first publication, a refused breaking change, an outdated branch and attempts by a Developer to bypass the rules. A private registry, HTTPS with a private certificate authority and Kubernetes runners were not tested.
 
 ## Protected gate on the server
 

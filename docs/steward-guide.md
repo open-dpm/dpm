@@ -1,5 +1,7 @@
 # Data steward guide
 
+[Русская версия](ru/steward-guide.md)
+
 Set up a GitLab repository for a business domain such as `warehouse`. The domain team maintains the contract files. The platform team connects the repository to the checks and the publishing job described in [Step 3](#step-3-connect-our-checks-cicd).
 
 Replace `gitlab.example.com` with your GitLab host and the `data` group with your own.

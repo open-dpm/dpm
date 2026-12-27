@@ -1,5 +1,7 @@
 # Avro checks
 
+[Русская версия](ru/avro.md)
+
 DPM uses the runtime dependency `avro==1.12.2`. Schemas remain standard Avro JSON.
 Native schemas retain full names, namespaces, defaults and annotations.
 [ODCS schemas](odcs.md) are converted to the same profile.

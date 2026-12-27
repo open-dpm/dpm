@@ -1,5 +1,7 @@
 # Установка DPM в закрытом контуре
 
+[English version](../install.md)
+
 Для платформенной команды. Нужны GitLab, раннер с Docker или Kubernetes и реестр образов. На сервер GitLab ничего не устанавливается, права root на нём не нужны. Доступ в интернет не нужен.
 
 ## Что в комплекте
@@ -9,8 +11,11 @@
 | `dpm-ВЕРСИЯ-image-amd64.tar.gz`, `…-arm64.tar.gz` | Образ для раннеров; нужен один, под процессор ваших раннеров |
 | `dpm.yml` | Готовый конвейер GitLab |
 | `dpm-ВЕРСИЯ-source.tar.gz` | Исходный код этой версии, документация и примеры |
+| `install.md`, `install.ru.md` | Эта инструкция на английском и русском |
 | `LICENSE`, `NOTICE` | Условия использования |
 | `VERSION`, `SHA256SUMS` | Версия, коммит и контрольные суммы |
+
+Собрать комплект самостоятельно можно скриптом [`scripts/build_offline_kit.sh`](../../scripts/build_offline_kit.sh) на компьютере с интернетом.
 
 ## 1. Загрузить образ
 
@@ -28,24 +33,27 @@ docker push registry.example.com/platform/dpm:ВЕРСИЯ
 
 ## 2. Создать проект с правилами
 
-Создайте отдельный проект, например `platform/dpm-checks`. Положите в него `dpm.yml` и укажите в `DPM_IMAGE` адрес образа. Право менять этот проект оставьте платформенной команде, право чтения дайте всем, кто запускает конвейеры в проектах с контрактами.
+Создайте отдельный проект, например `platform/dpm-checks`. Положите в него `dpm.yml` и укажите в `DPM_IMAGE` адрес образа. Право менять этот проект оставьте платформенной команде, право чтения дайте всем, кто открывает MR в проектах с контрактами. Ботам с токеном проекта GitLab такое право выдать не даёт: для автоматических MR используйте токен группы, в которую входят оба проекта.
 
 Отдельный проект нужен, чтобы автор контракта не мог отключить проверку в своём же merge request (MR).
 
 ## 3. Создать проект с контрактами
 
-В пустом клоне проекта, например `data/contracts`:
+1. Создайте пустой проект, например `data/contracts`, без README.
+2. Откройте **Settings → CI/CD → General pipelines** и укажите в поле **CI/CD configuration file** значение `dpm.yml@platform/dpm-checks:main`. Сделайте это до первого push.
+3. В пустом клоне проекта создайте структуру:
 
 ```bash
 docker run --rm --user "$(id -u):$(id -g)" -v "$PWD:/work" registry.example.com/platform/dpm:ВЕРСИЯ dpm init
 git add . && git commit -m "Add DPM layout" && git push origin main
 ```
 
-Настройте проект в GitLab:
+Первый конвейер упадёт на `dpm:publish`: токена и истории выпусков ещё нет. Это ожидаемо.
+
+4. Настройте проект:
 
 | Раздел | Значение |
 | --- | --- |
-| **Settings → CI/CD → General pipelines → CI/CD configuration file** | `dpm.yml@platform/dpm-checks:main` |
 | **Settings → Merge requests → Merge method** | Merge commit with semi-linear history |
 | **Settings → Merge requests → Merge checks** | Pipelines must succeed; пропущенный конвейер не считать успешным |
 | **Settings → Repository → Protected branches** | `main`: push никому, merge по вашим правилам. `dpm-published`: push только Maintainers |
@@ -57,7 +65,7 @@ Semi-linear history важна: если `main` ушёл вперёд, GitLab п
 
 ## 4. Начать историю выпусков
 
-Откройте **Build → Pipelines → New pipeline** для `main` и вручную запустите задачу `dpm:init`. Это делается один раз. До этого задача `dpm:publish` падает с сообщением `publication history is not initialized`; после `dpm:init` перезапустите её.
+Откройте первый конвейер в **Build → Pipelines** и вручную запустите задачу `dpm:init`. Это делается один раз. Затем перезапустите `dpm:publish`: задача должна пройти.
 
 ## 5. Проверить установку
 
@@ -71,6 +79,7 @@ Semi-linear history важна: если `main` ушёл вперёд, GitLab п
 
 | Сообщение | Что сделать |
 | --- | --- |
+| `Project … not found or access denied` | Дать автору MR право чтения проекта `platform/dpm-checks`. Без него проверка не запускается, и слить MR нельзя |
 | `SSL certificate problem` | Указать корневой сертификат в `tls-ca-file` раннера; `dpm.yml` передаст его Git |
 | `Add the protected CI/CD variable DPM_PUBLISH_TOKEN` | Добавить переменную и проверить, что ветка `main` защищена |
 | `publication history is not initialized` | Запустить `dpm:init` |
@@ -81,6 +90,10 @@ Semi-linear history важна: если `main` ушёл вперёд, GitLab п
 
 Загрузите новый образ и поменяйте `DPM_IMAGE` в `platform/dpm-checks`. История выпусков остаётся в проекте с контрактами. Сначала проверьте новую версию на копии проекта.
 
+## Что проверено
+
+Порядок из этой инструкции пройден на GitLab CE и Runner 18.2.2 (ARM64) с Docker: начало истории, выпуск, отказ ломающему изменению, устаревшая ветка и попытки роли Developer обойти правила. Образ был загружен в Docker раннера напрямую. Собственный реестр, HTTPS с частным сертификатом и раннер в Kubernetes отдельно не проверялись.
+
 ## Границы этого варианта
 
-Проверку исполняет обычный GitLab. Пользователь с ролью Maintainer может изменить настройки или обойти правила. Если это недопустимо, нужна [проверка на самом сервере GitLab](../ci-gitlab.md#protected-gate-on-the-server).
+Проверку исполняет обычный GitLab. Пользователь с ролью Maintainer может изменить настройки или обойти правила. Если это недопустимо, нужна [проверка на самом сервере GitLab](ci-gitlab.md#проверка-на-сервере-gitlab).

@@ -10,7 +10,8 @@ All notable changes to this project are documented in this file.
 - `dpm export odcs` writes a contract as ODCS 3.2.0. A contract can also use an ODCS file as its schema with `schema.format: odcs`. See [Working with ODCS](docs/odcs.md).
 - `dpm release-check` refuses a schema change that the Iceberg table named in `physical_layout.yml` cannot follow, such as a non-null default in format version 2. See [Iceberg tables](docs/release-policy.md#iceberg-tables).
 - `ci/gitlab/docker.yml` runs the checks and publication on ordinary GitLab runners, without changes on the GitLab server. See [the guide](docs/ci-gitlab.md#docker-jobs).
-- `scripts/build_offline_kit.sh` builds images for `amd64` and `arm64`, the source archive and checksums for networks without internet access. Russian [installation](docs/ru/install.md) and [pilot](docs/ru/pilot.md) guides.
+- `scripts/build_offline_kit.sh` builds images for `amd64` and `arm64`, the source archive and checksums for networks without internet access. Guides to [installation](docs/install.md) and a [pilot](docs/pilot.md).
+- All guides are available in English and [Russian](docs/ru/README.md).
 - A contract can include [Agent Skills](docs/skills.md) in the `skills` list. Their files belong to the release, and `dpm check` refuses a skill that names a missing field or file.
 - `dpm context` writes one contract as a single Markdown or JSON file for an AI agent or a new reader.
 - `dpm check` compares the columns in `physical_layout.yml` with the schema and checks that a runbook covers where the data runs, incidents and recovery.

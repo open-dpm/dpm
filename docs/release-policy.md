@@ -1,5 +1,7 @@
 # Versions, declared meaning and consumer dependencies
 
+[Русская версия](ru/release-policy.md)
+
 `dpm release-check` decides whether a proposed change can be released. It compares two immutable Git commits and combines structure, governance, Avro compatibility, declared measurement meaning, canonical requirements, versions, supported branches and registered consumer pins. The command does not publish anything or inspect databases.
 
 ```sh
@@ -32,7 +34,7 @@ The intended sequence is: edit the working contract; run `release-check` and rea
 
 A new major declares `predecessor: {product: orders/orders, version: 1.0.0}`. It must resolve to an exact published lower major, which must remain supported in the working catalogue. Its original bundle stays readable at the published commit/path, even after a working directory moves. New minor and major versions reset lower components. Full SemVer identifiers are preserved in release IDs and pins; precedence ignores build metadata. Equal-precedence latest releases are ambiguous and rejected. A build suffix alone is not a version increase. Branch removal, automatic retirement and rewriting released versions are rejected. A new product can have a first release without a predecessor; simultaneous first branches have no proven ordering.
 
-The resource inventory includes schema, semantics, SLA, runbook and physical layout. Physical-layout content is included in the diff and digest. DPM compares only the declared Iceberg table, as described below.
+The resource inventory includes schema, semantics, SLA, runbook, physical layout and skill files. Physical-layout content is included in the diff and digest. DPM compares only the declared Iceberg table, as described below.
 
 `spec_version: "1.0.0"` describes the manifest format. `manifest_version` identifies a contract release. `semantics.version` describes a separate metadata format.
 

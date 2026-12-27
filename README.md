@@ -1,5 +1,7 @@
 # DPM — Data Product Manifest
 
+**English** · [Русский](docs/ru/README.md)
+
 [![CI](https://github.com/open-dpm/dpm/actions/workflows/ci.yml/badge.svg)](https://github.com/open-dpm/dpm/actions/workflows/ci.yml)
 [![License: AGPL-3.0](https://img.shields.io/badge/license-AGPL--3.0-blue.svg)](LICENSE)
 [![Python 3.11+](https://img.shields.io/badge/python-3.11%2B-blue.svg)](pyproject.toml)
@@ -190,8 +192,8 @@ When project Maintainers must not be able to bypass the check, the platform team
 ## Guides
 
 - [docs/gitlab-setup.md](docs/gitlab-setup.md) — mirror DPM into your own GitLab and pull updates
-- [docs/ru/install.md](docs/ru/install.md) — install DPM without internet access (Russian)
-- [docs/ru/pilot.md](docs/ru/pilot.md) — plan a pilot (Russian)
+- [docs/install.md](docs/install.md) — install DPM in GitLab without internet access
+- [docs/pilot.md](docs/pilot.md) — plan a pilot
 - [docs/steward-guide.md](docs/steward-guide.md) — set up a business-domain manifest repository
 
 ## Create a new contract

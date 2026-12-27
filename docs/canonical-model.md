@@ -1,5 +1,7 @@
 # Canonical model conformance (Enterprise Data Model)
 
+[Русская версия](ru/canonical-model.md)
+
 DPM lets a data product declare that it represents a shared business entity —
 `Customer`, `Account`, `AircraftObservation` — and checks, in CI, that it
 actually carries that entity's mandatory attributes. In DMBOK terms this is

@@ -31,7 +31,8 @@ for arch in "$@"; do
   docker save "$tag" | gzip -n > "$out/dpm-$version-image-$arch.tar.gz"
 done
 cp ci/gitlab/docker.yml "$out/dpm.yml"
-cp LICENSE NOTICE docs/ru/install.md "$out/"
+cp LICENSE NOTICE docs/install.md "$out/"
+cp docs/ru/install.md "$out/install.ru.md"
 printf 'DPM %s\ncommit %s\n' "$version" "$commit" > "$out/VERSION"
 cd "$out"
 sha256sum -- * > "$work/SHA256SUMS" 2>/dev/null || shasum -a 256 -- * > "$work/SHA256SUMS"

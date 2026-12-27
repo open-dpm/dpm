@@ -1,5 +1,7 @@
 # Skills and context for AI agents
 
+[Русская версия](ru/skills.md)
+
 A schema tells an agent which columns exist. It does not tell it which orders to exclude from revenue. DPM keeps such instructions next to the contract, releases them with it and checks them against the schema.
 
 DPM calls no model and needs no network for this. It works with any agent that can read files.

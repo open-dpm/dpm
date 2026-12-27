@@ -36,3 +36,7 @@ The bot records your signature and won't ask again. PRs cannot be merged until t
 - Write the primary documentation and user-facing messages in English. Keep optional translations under `docs/<language>/`. Link to the English original and identify the release the translation covers.
 - When editing a translated guide, compare both versions for who acts, what the check proves and what happens next. Check examples, units and links. If a translation falls behind, label its covered version and direct readers to the current English guide.
 - Commit messages: Conventional Commits, English, single line
+
+## Documentation
+
+Guides in `docs/` have a Russian version in `docs/ru/`. Change both in the same pull request; `tests/test_docs.py` compares their sections and commands.

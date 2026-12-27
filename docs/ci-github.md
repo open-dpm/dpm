@@ -1,8 +1,10 @@
 # GitHub Actions
 
+[Русская версия](ru/ci-github.md)
+
 The public DPM repository runs Ruff, Mypy and the test suite on pull requests and on pushes to `main`. The test matrix covers Python 3.11, 3.12, 3.13 and 3.14. See the [CI workflow](../.github/workflows/ci.yml).
 
-Publishing a stable GitHub Release triggers CI again. After it passes, the [image workflow](../.github/workflows/release-image.yml) checks the tag against the package version and source commit, publishes the versioned image to GHCR, and updates `latest` for the current release.
+Publishing a stable GitHub Release triggers CI again. After it passes, the [image workflow](../.github/workflows/release-image.yml) checks the tag against the package version and source commit, publishes the `amd64` and `arm64` image to GHCR, and updates `latest` for the current release.
 
 The distribution job checks Python 3.11 and 3.14 (latest available patch). It builds
 with the minimum declared backend, then builds an isolated sdist and a wheel from

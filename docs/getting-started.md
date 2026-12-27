@@ -1,5 +1,7 @@
 # Getting Started
 
+[Русская версия](ru/getting-started.md)
+
 ## Install
 
 You need Git and Python 3.11 or newer. From a terminal, download the release and install it in a virtual environment. Keep the repository open for the examples below.

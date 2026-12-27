@@ -1,5 +1,7 @@
 # Visualizing the conformance graph
 
+[Русская версия](ru/visualization.md)
+
 `dpm graph` renders how data products relate to the canonical Enterprise Data
 Model: which product **conforms to** which canonical entity, and under which
 field renames. It reads the same manifests git already holds — the picture is a
@@ -128,7 +130,8 @@ declared but has **no conformer yet**; and `marketing/campaigns` sits
      "mandatory": ["..."], "optional": ["..."]}
   ],
   "products": [
-    {"name": "namespace/name", "namespace": "...", "manifest": "path/to/manifest.yaml"}
+    {"name": "namespace/name", "namespace": "...", "manifest": "path/to/manifest.yaml",
+     "owner": {"team": "...", "email": "..."}}
   ],
   "edges": [
     {"product": "path/to/manifest.yaml", "entity": "name@major", "rename": {"canonical": "physical"}}

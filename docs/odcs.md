@@ -1,5 +1,7 @@
 # Working with ODCS
 
+[Русская версия](ru/odcs.md)
+
 The [Open Data Contract Standard](https://bitol.io/odcs/) (ODCS) is a YAML format for data contracts. DPM can write a contract as ODCS 3.2.0 and can use an ODCS file as the schema of a contract. Nobody has to maintain the same fields in two places.
 
 | Your source of truth | What to do |

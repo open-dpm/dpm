@@ -1,7 +1,9 @@
 # Mirror DPM into your GitLab
 
+[Русская версия](ru/gitlab-setup.md)
+
 How to bring the DPM project from GitHub into your own GitLab once, and how to pull future
-versions later. Done once by the owner/administrator of the target group.
+versions later. Done once by the owner/administrator of the target group. Without internet access, use the [offline kit](install.md).
 
 Replace `gitlab.example.com` with your GitLab host and the `data` group with your own.
 
