@@ -52,7 +52,7 @@ def project(tmp_path):
         report = checkout / "dpm-report.json"
         return json.loads(report.read_text()) if report.exists() else output
 
-    shell(f"git init -q --bare --initial-branch=main '{remote}' && git clone -q '{remote}' '{work}'", cwd=tmp_path)
+    shell(f"git init -q --bare --initial-branch=main '{remote}' && git -C '{remote}' config receive.advertisePushOptions true && git clone -q '{remote}' '{work}'", cwd=tmp_path)
     shell("git checkout -q -B main && dpm init && git add -A && git commit -qm layout && git push -q origin main")
     return work, shell, job
 

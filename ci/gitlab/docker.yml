@@ -5,6 +5,8 @@
 # Settings > CI/CD > General pipelines > CI/CD configuration file:
 #   dpm.yml@platform/dpm-checks:main
 # Then a merge request cannot change its own check.
+# Everyone who opens merge requests needs read access to that project; without it
+# GitLab reports "not found or access denied" instead of running the check.
 
 variables:
   DPM_IMAGE: "registry.example.com/platform/dpm:0.4.0"  # your registry
@@ -56,6 +58,8 @@ dpm:release-check:
     # stored as a masked and protected CI/CD variable.
     - |
       if [ -z "${DPM_PUBLISH_TOKEN:-}" ]; then echo "Add the protected CI/CD variable DPM_PUBLISH_TOKEN"; exit 1; fi
+      # Release tags and the journal need no pipelines of their own.
+      export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=push.pushOption GIT_CONFIG_VALUE_0=ci.skip
       dpm publish $DPM_PUBLISH_MODE --push --target "$CI_DEFAULT_BRANCH" --remote "$CI_SERVER_PROTOCOL://dpm:$DPM_PUBLISH_TOKEN@${CI_PROJECT_URL#*://}.git" --output dpm-report.json
 
 dpm:publish:
